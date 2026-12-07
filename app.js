@@ -1,0 +1,1082 @@
+/* =============================================================================
+ *  Ventas — Lucciano's (frontend)
+ *  Ventas diarias por local de Lucciano's USA y Europa, contra el mismo período del año anterior.
+ *  Los datos los manda cada mañana el robot del reporte de ventas (no se cargan acá).
+ *  Vanilla JS, sin build. Habla con el Worker ventas-api (window.VENTAS_API).
+ *  Rutas por hash: #/inicio, #/periodo, #/meses, #/config, #/guia, #/cuenta
+ *  Misma base visual y de código que Monitoreo BPM, Calidad y Asientos (marco común de Herramientas).
+ * ============================================================================= */
+'use strict';
+/* Entrada desde Herramientas: si en este navegador quedó la sesión de OTRA persona,
+   se descarta y el portal consigue la de quien está usando la compu. */
+(function controlarCuenta() {
+  const m = location.hash.match(/^#portal(?:!(\d+))?(?:=.*)?$/);
+  if (!m) return;
+  try {
+    const uid = m[1];
+    const token = localStorage.getItem('ventas_token') || '';
+    const dueno = localStorage.getItem('herr_uid');
+    if (token && uid && dueno !== uid) { localStorage.removeItem('ventas_token'); localStorage.removeItem('herr_uid'); }
+    if (uid) history.replaceState(null, '', location.pathname + location.search + location.hash.replace('!' + uid, ''));
+  } catch (e) { /* sin storage */ }
+})();
+try { if (localStorage.getItem('herr_portal') === '0') document.head.insertAdjacentHTML('beforeend', '<style>[aria-label="Volver al portal"]{display:none!important}</style>'); } catch (e) { /* sin storage */ }
+
+// ---------------------------------------------------------------------------
+//  Estado y utilidades
+// ---------------------------------------------------------------------------
+const API = (() => {
+  try {
+    const q = new URLSearchParams(location.search).get('api');
+    if (q) localStorage.setItem('ventas_api', q);
+    return (localStorage.getItem('ventas_api') || window.VENTAS_API).replace(/\/$/, '');
+  } catch { return String(window.VENTAS_API).replace(/\/$/, ''); }
+})();
+const PORTAL = 'https://herramientas.luccianos.com.ar';
+const ACCESO_API = 'https://acceso-api.lucciano-viaticos.workers.dev';
+const ACCESO_APP = 'ventas';
+
+const S = {
+  token: null, user: null, ro: false, instalar: null,
+  regiones: [], region: '', q: '',
+  vi: 'mes',       // Inicio: tabla por local del último día, del mes o del año
+  fp: null,        // filtros de Comparar períodos
+  mm: 'venta',     // Mes a mes: qué dato se muestra
+  ultimo: {},      // último día cargado por región
+};
+try { S.token = localStorage.getItem('ventas_token'); S.region = localStorage.getItem('ventas_region') || ''; } catch { /* sin storage */ }
+
+const $ = (sel, root = document) => root.querySelector(sel);
+const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const esAdmin = () => S.user && S.user.rol === 'admin';
+
+function toast(msg, error = false) {
+  const t = $('#toast');
+  t.textContent = msg;
+  t.className = 'ver' + (error ? ' error' : '');
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => { t.className = ''; }, error ? 6000 : 3000);
+}
+
+/* Redibujo suave: cuando llegan datos nuevos de fondo, la pantalla se actualiza sin saltos (sin animaciones,
+   en el mismo lugar del scroll). Si la persona está escribiendo o tiene una ventana abierta, espera a que termine. */
+let redibujoPendiente = null;
+function ocupadoParaRedibujar() {
+  const a = document.activeElement;
+  if (a && a.matches && a.matches('input, textarea, select, [contenteditable="true"]')) return true;
+  return !!document.querySelector('dialog[open], .modal-bg:not(.hidden), .modal.abierto, .hoja.abierta, .overlay.abierto, [aria-modal="true"]:not([hidden])');
+}
+function redibujoSuave(dibujar) {
+  clearTimeout(redibujoPendiente);
+  if (ocupadoParaRedibujar()) { redibujoPendiente = setTimeout(() => redibujoSuave(dibujar), 2500); return; }
+  if (!document.getElementById('estilo-redibujo')) document.head.insertAdjacentHTML('beforeend', '<style id="estilo-redibujo">.redibujo-suave *, .redibujo-suave *::before, .redibujo-suave *::after { animation: none !important; transition: none !important; }</style>');
+  const y = window.scrollY, raiz = document.documentElement;
+  const scrolls = [...document.querySelectorAll('main, .main, .contenido, .tabla-wrap')].map(e => [e, e.scrollTop]);
+  raiz.classList.add('redibujo-suave');
+  Promise.resolve().then(dibujar).catch(() => null).then(() => new Promise(r => setTimeout(r, 60))).then(() => {
+    window.scrollTo(0, y);
+    scrolls.forEach(([e, t]) => { if (e.isConnected) e.scrollTop = t; });
+    requestAnimationFrame(() => requestAnimationFrame(() => raiz.classList.remove('redibujo-suave')));
+  });
+}
+
+/* ---- Pantallas rápidas: el inicio y la salud muestran al instante lo último que se vio y se actualizan solas
+   de fondo (si llegó algo nuevo, la pantalla se vuelve a dibujar). Se guarda en este navegador, por persona. ---- */
+// TODAS las pantallas abren al instante con lo último guardado y se actualizan de fondo (menos las fotos, que se guardan aparte)
+// TODAS las pantallas abren al instante con lo último guardado y se actualizan de fondo (salvo el detalle para Excel)
+const RAPIDAS = /^\/api\/(?!detalle)/;
+const RAPIDA_FRESCA_MS = 15000;
+const rapidaEnCurso = new Set();
+let rapidaRedibujo = null;
+function rapidaClave(path) { let u = ''; try { u = localStorage.getItem('herr_uid') || ''; } catch (e) { /* sin storage */ } return 'rapida:' + u + ':' + path; }
+function rapidaGuardar(k, d) { try { localStorage.setItem(k, JSON.stringify({ at: Date.now(), data: d })); } catch (e) { /* sin lugar: se ignora */ } }
+async function api(path, opts = {}) {
+  const metodo = String(opts.method || 'GET').toUpperCase();
+  if (metodo !== 'GET') {
+    // se cambió algo: lo guardado de las pantallas rápidas (inicio, contadores) ya no vale
+    const r = await apiRed(path, opts);
+    try { const pre = rapidaClave(''); Object.keys(localStorage).filter(k => k.startsWith(pre)).forEach(k => localStorage.removeItem(k)); } catch (e) { /* sin storage */ }
+    return r;
+  }
+  if (opts.raw || !RAPIDAS.test(path)) return apiRed(path, opts);
+  const k = rapidaClave(path);
+  let c = null;
+  try { c = JSON.parse(localStorage.getItem(k) || 'null'); } catch (e) { c = null; }
+  if (c && Date.now() - c.at < RAPIDA_FRESCA_MS) return c.data;
+  if (!c) { const d = await apiRed(path, opts); rapidaGuardar(k, d); return d; }
+  if (!rapidaEnCurso.has(k)) {
+    rapidaEnCurso.add(k);
+    const hash = location.hash;
+    apiRed(path, opts).then(d => {
+      const cambio = JSON.stringify(d) !== JSON.stringify(c.data);
+      rapidaGuardar(k, d);
+      if (cambio && location.hash === hash) { clearTimeout(rapidaRedibujo); rapidaRedibujo = setTimeout(() => redibujoSuave(() => { if (typeof router === 'function') return router(); }), 150); }
+    }).catch(() => { /* sin conexión: queda lo guardado */ }).finally(() => rapidaEnCurso.delete(k));
+  }
+  return c.data;
+}
+
+// Precarga silenciosa: mientras se mira el Inicio, se trae de fondo lo que se abre después (Análisis e Historial),
+// así la primera vez que se entra ya está.
+
+async function apiRed(path, { method = 'GET', body } = {}) {
+  let res;
+  for (let intento = 0; ; intento++) {
+    try {
+      res = await fetch(API + path, {
+        method,
+        headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...(S.token ? { Authorization: 'Bearer ' + S.token } : {}) },
+        body: body ? JSON.stringify(body) : undefined,
+      });
+      if (method === 'GET' && [502, 503, 504].includes(res.status) && intento < 2) throw new TypeError('HTTP ' + res.status);
+      break;
+    } catch (e) {
+      if (!(e instanceof TypeError)) throw e;
+      if (method !== 'GET' || intento >= 2) throw new Error(method === 'GET' ? 'No hay conexión con el servidor. Probá de nuevo en unos segundos.' : 'Se cortó la conexión y no sé si se guardó. Probá de nuevo: si ya se había guardado, no se duplica.');
+      await new Promise(r => setTimeout(r, 700 * (intento + 1)));
+    }
+  }
+  if (res.status === 401 && S.token) {
+    salir();
+    throw new Error('La sesión se cerró. Volvé a entrar desde el portal.');
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'HTTP ' + res.status);
+  return data;
+}
+
+async function conBoton(btn, fn) {
+  const txt = btn?.innerHTML;
+  if (btn) { btn.disabled = true; btn.innerHTML = '<span class="cargando"></span>'; }
+  try { return await fn(); }
+  catch (e) { toast(e.message, true); }
+  finally { if (btn && btn.isConnected) { btn.disabled = false; btn.innerHTML = txt; } }
+}
+
+function modal(html, { ancho = false, alMontar, foco = true } = {}) {
+  const m = $('#modal');
+  $('.modal-box', m).classList.toggle('ancho', ancho);
+  $('.modal-cuerpo', m).innerHTML = html;
+  m.hidden = false;
+  document.body.classList.add('con-modal');
+  const cerrar = () => { m.hidden = true; $('.modal-cuerpo', m).innerHTML = ''; document.body.classList.remove('con-modal'); };
+  $('.modal-cerrar', m).onclick = cerrar;
+  // un clic afuera solo cierra si empezó afuera (no al soltar después de seleccionar texto)
+  let empezoAfuera = false;
+  m.onmousedown = (e) => { empezoAfuera = e.target === m; };
+  m.onclick = (e) => { if (e.target === m && empezoAfuera) cerrar(); };
+  if (alMontar) alMontar($('.modal-cuerpo', m), cerrar);
+  const primero = foco && matchMedia('(hover: hover)').matches ? $('input:not([type=checkbox]):not([disabled]), textarea:not([disabled])', m) : null;
+  if (primero) setTimeout(() => primero.focus(), 30);
+  return cerrar;
+}
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#modal').hidden) $('.modal-cerrar').click(); });
+
+function confirmar(texto, { boton = 'Sí, seguir', peligro = false } = {}) {
+  return new Promise((resolve) => {
+    let hecho = false;
+    modal(`<h2 style="margin-bottom:6px">¿Confirmás?</h2><p class="muted" style="white-space:pre-line;margin:0 0 18px">${esc(texto)}</p>
+      <div class="acciones" style="justify-content:flex-end"><button class="btn" data-no>Cancelar</button><button class="btn ${peligro ? 'btn-rojo' : 'btn-acento'}" data-si>${esc(boton)}</button></div>`, {
+      foco: false,
+      alMontar: (el, cerrar) => {
+        const fin = (v) => { if (hecho) return; hecho = true; cerrar(); resolve(v); };
+        $('[data-si]', el).onclick = () => fin(true);
+        $('[data-no]', el).onclick = () => fin(false);
+        const obs = new MutationObserver(() => { if ($('#modal').hidden) { obs.disconnect(); if (!hecho) { hecho = true; resolve(false); } } });
+        obs.observe($('#modal'), { attributes: true });
+      },
+    });
+  });
+}
+
+// ---------------------------------------------------------------------------
+//  Íconos (set de Facturas: trazo 2px estilo feather)
+// ---------------------------------------------------------------------------
+const svgI = (p) => `<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p}</svg>`;
+const ICO = {
+  home: svgI('<path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>'),
+  libro: svgI('<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>'),
+  checklist: svgI('<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 3h6v3H9zM9 12l2 2 4-4M9 17h6"/>'),
+  chart: svgI('<path d="M3 3v18h18"/><rect x="7" y="12" width="3" height="6"/><rect x="12" y="8" width="3" height="10"/><rect x="17" y="4" width="3" height="14"/>'),
+  hist: svgI('<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/>'),
+  gear: svgI('<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>'),
+  mas: svgI('<path d="M12 5v14M5 12h14"/>'),
+  search: svgI('<circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/>'),
+  refresh: svgI('<path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/>'),
+  check: svgI('<path d="M20 6 9 17l-5-5"/>'),
+  arrow: svgI('<path d="M5 12h14M13 6l6 6-6 6"/>'),
+  back: svgI('<path d="M19 12H5M11 6l-6 6 6 6"/>'),
+  x: svgI('<path d="M6 6l12 12M18 6 6 18"/>'),
+  camera: svgI('<path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/>'),
+  trash: svgI('<path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v6M14 11v6"/>'),
+  download: svgI('<path d="M12 3v12M8 11l4 4 4-4"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/>'),
+  copy: svgI('<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/>'),
+  alert: svgI('<path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/>'),
+  shield: svgI('<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/>'),
+  sun: svgI('<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>'),
+  moon: svgI('<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>'),
+  grid: svgI('<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>'),
+  phone: svgI('<rect x="6" y="2" width="12" height="20" rx="2"/><path d="M11 18h2"/>'),
+  clock: svgI('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>'),
+  chev: svgI('<path d="m6 9 6 6 6-6"/>'),
+  calendar: svgI('<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>'),
+  globe: svgI('<circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>'),
+  factory: svgI('<path d="M2 20h20M4 20V10l5 3V10l5 3V6l6 3v11"/><path d="M8 17h2M14 17h2"/>'),
+};
+const iniciales = (s) => String(s || '?').replace(/[^\p{L}\p{N}\s]/gu, ' ').split(/\s+/).filter(w => w && !/^(y|e|de|del|la|el|los|las)$/i.test(w)).slice(0, 2).map(w => w[0]).join('').toUpperCase() || '?';
+
+function temaActual() { const t = document.documentElement.dataset.theme; return t || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'); }
+function alternarTema() {
+  const nuevo = temaActual() === 'dark' ? 'light' : 'dark';
+  document.documentElement.dataset.theme = nuevo;
+  try { localStorage.setItem('ventas_tema', nuevo); } catch { }
+  const b = $('#b-tema'); if (b) b.innerHTML = nuevo === 'dark' ? ICO.sun : ICO.moon;
+}
+
+// ---------------------------------------------------------------------------
+//  Fechas y números
+// ---------------------------------------------------------------------------
+const diaAR = (n = 0) => new Date(Date.now() - 3 * 3600e3 + n * 864e5).toISOString().slice(0, 10);
+const hoy = () => diaAR(0);
+const horaAR = () => new Date(Date.now() - 3 * 3600e3).toISOString().slice(11, 16);
+const fmtF = (d) => { if (!d) return '—'; const p = String(d).slice(0, 10).split('-'); return p.length === 3 ? `${p[2]}/${p[1]}/${p[0]}` : d; };
+const fmtFC = (d) => { if (!d) return '—'; const p = String(d).slice(0, 10).split('-'); return p.length === 3 ? `${p[2]}/${p[1]}` : d; };
+const fmtFH = (iso) => { if (!iso) return '—'; const d = new Date(iso); return isNaN(d) ? iso : d.toLocaleString('es-AR', { day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit' }); };
+const pct = (x) => Math.round(x * 100) + '%';
+const dec1 = (x) => (Number(x) || 0).toFixed(1).replace('.', ',');
+
+// ---------------------------------------------------------------------------
+//  Sesión (login único del portal)
+// ---------------------------------------------------------------------------
+function guardarToken(t) { S.token = t; try { t ? localStorage.setItem('ventas_token', t) : localStorage.removeItem('ventas_token'); } catch { } }
+function salir() { guardarToken(null); S.user = null; vistaLogin(); }
+
+async function canjearAcceso() {
+  const mPortal = location.hash.match(/^#portal(?:=(.+))?$/);
+  if (mPortal) {
+    const destino = mPortal[1] ? decodeURIComponent(mPortal[1]) : '';
+    history.replaceState(null, '', location.pathname + location.search + destino);
+    if (!S.token) { location.replace(PORTAL + '/#ir=' + ACCESO_APP); return 'redirigiendo'; }
+    return;
+  }
+  const m = location.hash.match(/^#acceso=([\w-]+)$/);
+  if (!m) return;
+  history.replaceState(null, '', location.pathname + location.search);
+  try {
+    const res = await fetch(ACCESO_API + '/canjear', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ codigo: m[1], app: ACCESO_APP }),
+    });
+    const r = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(r.error || 'No se pudo ingresar.');
+    guardarToken(r.token);
+    try {
+      localStorage.setItem('herr_uid', String(r.usuario?.id || ''));
+      localStorage.setItem('herr_portal', r.ve_portal === false ? '0' : '1');
+    } catch (e2) { /* sin storage */ }
+  } catch (e) {
+    setTimeout(() => toast(e.message.includes('fetch') ? 'No se pudo conectar para ingresar. Volvé a entrar desde el portal.' : e.message, true), 400);
+  }
+}
+
+function vistaLogin() {
+  $('#app').innerHTML = `<div class="login">
+    <div class="login-arte"><img src="logo-negro.png" alt="Lucciano's"><p class="login-sub">Ventas</p>
+      <div class="login-txt"><h2>Las ventas de cada local, contra el año anterior.</h2><p>Estados Unidos y Europa, día a día, con los mismos números del reporte diario por mail.</p></div>
+      <div class="pasos"><span>${ICO.home}Inicio</span><span>${ICO.calendar}Comparar</span><span>${ICO.chart}Mes a mes</span></div></div>
+    <div class="login-form"><div class="caja">
+      <h1>Ingresar</h1>
+      <p>Entrá desde el portal de Herramientas, con tu usuario de Lucciano's.</p>
+      <a class="btn btn-acento btn-grande" href="${PORTAL}/#ir=${ACCESO_APP}" style="text-decoration:none;justify-content:center">Ir al portal ${ICO.arrow}</a>
+    </div></div></div>`;
+}
+
+// ---------------------------------------------------------------------------
+//  Región (Estados Unidos / Europa), números y fechas
+// ---------------------------------------------------------------------------
+const REG_NOMBRE = { USA: 'Estados Unidos', EUR: 'Europa' };
+const reg = () => (S.regiones.find(r => r.id === S.region) || S.regiones[0] || { id: '', nombre: '—', moneda: 'USD' });
+function ponerRegiones(lista) {
+  S.regiones = Array.isArray(lista) ? lista : [];
+  if (!S.regiones.some(r => r.id === S.region)) S.region = S.regiones[0]?.id || '';
+}
+const fmtCache = new Map();
+function money(v, { dec = 0 } = {}) {
+  if (v == null || isNaN(v)) return '—';
+  const k = reg().moneda + dec;
+  if (!fmtCache.has(k)) fmtCache.set(k, new Intl.NumberFormat('es-AR', { style: 'currency', currency: reg().moneda, currencyDisplay: reg().moneda === 'EUR' ? 'narrowSymbol' : 'symbol', minimumFractionDigits: dec, maximumFractionDigits: dec }));
+  return fmtCache.get(k).format(v);
+}
+// Montos cortos para los ejes de los gráficos (12 mil, 1,2 M)
+function moneyCorto(v) {
+  const s = reg().moneda === 'EUR' ? '€' : 'US$';
+  const a = Math.abs(v);
+  if (a >= 1e6) return `${s} ${(v / 1e6).toLocaleString('es-AR', { maximumFractionDigits: 1 })} M`;
+  if (a >= 1e3) return `${s} ${Math.round(v / 1e3).toLocaleString('es-AR')} mil`;
+  return `${s} ${Math.round(v)}`;
+}
+const num = (v) => (v == null || isNaN(v)) ? '—' : Math.round(v).toLocaleString('es-AR');
+const ticketProm = (x) => x && x.tickets ? x.venta / x.tickets : null;
+const MESES_C = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+const MESES_L = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+const nomMes = (k, largo = false) => { const [y, m] = k.split('-').map(Number); return largo ? `${MESES_L[m - 1]} ${y}` : `${MESES_C[m - 1]} ${String(y).slice(2)}`; };
+const fechaLarga = (d) => { const [y, m, dd] = d.split('-').map(Number); return `${dd} de ${MESES_L[m - 1]}${y !== new Date().getFullYear() ? ' de ' + y : ''}`; };
+const diaCorto = (d) => new Date(d + 'T12:00:00').toLocaleDateString('es-AR', { weekday: 'short' }).replace('.', '');
+const rangoTxt = (a, b) => {
+  if (a === b) return fechaLarga(a);
+  const [ya, ma, da] = a.split('-').map(Number), [yb, mb, db] = b.split('-').map(Number);
+  if (ya === yb && ma === mb) return `${da} al ${db} de ${MESES_L[mb - 1]}${yb !== new Date().getFullYear() ? ' de ' + yb : ''}`;
+  return `${fechaLarga(a)} al ${fechaLarga(b)}`;
+};
+const espejoF = (s) => (s.slice(5) === '02-29' ? `${+s.slice(0, 4) - 1}-02-28` : `${+s.slice(0, 4) - 1}${s.slice(4)}`);
+const sumarDiasF = (s, n) => new Date(Date.UTC(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.slice(8, 10) + n)).toISOString().slice(0, 10);
+
+// Lo que se compara del período: solo los locales que ya vendían el año anterior (como el mail)
+const comp = (x) => x?.comparable ?? x;
+const notaNuevos = (x) => x?.comparable?.nuevos?.length ? `<p class="nota-tabla">La variación del total no incluye ${x.comparable.nuevos.map(esc).join(' ni ')}: no vendían en esas fechas del año anterior (su venta sí suma al total).</p>` : '';
+// Variación contra el año anterior: flecha + texto (nunca solo el color). Sin comparable: "sin dato".
+function variacion(a, b, { completo = true, chico = false } = {}) {
+  if (!b || b <= 0 || a == null) return `<span class="var nd${chico ? ' chico' : ''}" title="No hay ventas del año anterior para comparar">sin comparable</span>`;
+  const v = (a - b) / b;
+  const t = (v >= 0 ? '+' : '−') + Math.abs(v * 100).toLocaleString('es-AR', { maximumFractionDigits: 1, minimumFractionDigits: 1 }) + '%';
+  return `<span class="var ${v >= 0 ? 'sube' : 'baja'}${chico ? ' chico' : ''}"${completo ? '' : ' title="Al año anterior le faltan días: la comparación es parcial"'}>${v >= 0 ? '▲' : '▼'} ${t}${completo ? '' : '*'}</span>`;
+}
+
+// ---------------------------------------------------------------------------
+//  Marco (barra lateral + barra superior + menú inferior) y router
+// ---------------------------------------------------------------------------
+const RUTAS = [
+  { re: /^#\/inicio$/, v: vistaInicio, nav: 'inicio', miga: 'Reportes / <b>Inicio</b>' },
+  { re: /^#\/periodo$/, v: vistaPeriodo, nav: 'periodo', miga: 'Reportes / <b>Comparar períodos</b>' },
+  { re: /^#\/meses$/, v: vistaMeses, nav: 'meses', miga: 'Reportes / <b>Mes a mes</b>' },
+  { re: /^#\/config$/, v: vistaConfig, nav: 'config', miga: '<b>Configuración</b>', admin: true },
+  { re: /^#\/guia$/, v: vistaGuia, nav: 'guia', miga: '<b>Guía de uso</b>' },
+  { re: /^#\/cuenta$/, v: vistaMiCuenta, nav: '', miga: '<b>Mi cuenta</b>' },
+];
+const rutaInicial = () => '#/inicio';
+const nombreRol = () => esAdmin() ? 'Administrador' : 'Consulta';
+
+function shell(ruta) {
+  const a = ruta.nav;
+  const it = (k, ic, t) => `<a href="#/${k}" class="${k === a ? 'activo' : ''}" ${k === a ? 'aria-current="page"' : ''}>${ICO[ic]}<span>${t}</span></a>`;
+  return `<div class="app">
+    <aside class="side">
+      <a class="brand" href="${rutaInicial()}"><img src="logo-negro.png" alt="Lucciano's"><span>Ventas</span></a>
+      <nav class="nav" aria-label="Secciones">
+        <div class="grp-t">Reportes</div>
+        ${it('inicio', 'home', 'Inicio')}
+        ${it('periodo', 'calendar', 'Comparar períodos')}
+        ${it('meses', 'chart', 'Mes a mes')}
+        ${esAdmin() ? `<div class="grp-t">Configuración</div>${it('config', 'gear', 'Configuración')}` : ''}
+        <div class="grp-t">Ayuda</div>
+        ${it('guia', 'libro', 'Guía de uso')}
+      </nav>
+      <div class="me"><a class="av" href="#/cuenta" title="Mi cuenta">${esc(iniciales(S.user.nombre))}</a>
+        <a class="who" href="#/cuenta"><b>${esc(S.user.nombre)}</b><small>${esc(nombreRol())}</small></a>
+        <div class="ibtns"><button class="ibtn" id="b-tema" title="Claro / oscuro" aria-label="Cambiar tema">${temaActual() === 'dark' ? ICO.sun : ICO.moon}</button><a class="ibtn" href="${PORTAL}" title="Volver al portal" aria-label="Volver al portal">${ICO.grid}</a></div></div>
+    </aside>
+    <div style="min-width:0">
+      <header class="top"><img class="marca-m" src="logo-negro.png" alt="Lucciano's"><div class="crumbs">${ruta.miga}</div>
+        <label class="buscar">${ICO.search}<input id="buscar-global" placeholder="Buscar local…" aria-label="Buscar local (Ctrl K)" title="Filtrar por local (Ctrl K)"></label>
+        ${S.ro ? '<span class="tag">Solo consulta</span>' : ''}
+        ${selectorRegion()}<button class="ibtn" id="b-actualizar" title="Actualizar" aria-label="Actualizar">${ICO.refresh}</button></header>
+      <main id="vista"><div class="vacio"><span class="cargando"></span></div></main>
+    </div></div>
+    <nav class="mnav" aria-label="Secciones">
+      <a href="#/inicio" class="${a === 'inicio' ? 'activo' : ''}">${ICO.home}Inicio</a>
+      <a href="#/periodo" class="${a === 'periodo' ? 'activo' : ''}">${ICO.calendar}Comparar</a>
+      <a href="#/meses" class="${a === 'meses' ? 'activo' : ''}">${ICO.chart}Mes a mes</a>
+    </nav>`;
+}
+
+// ---- Selector de región (arriba, botón verde y lista, como el de sociedades de Facturas) ----
+function selectorRegion() {
+  const act = reg();
+  return `<div class="soc-sel" id="soc-sel"><button type="button" class="soc-btn" aria-haspopup="listbox" aria-expanded="false" title="Región que estás mirando">
+      <span class="soc-ic">${ICO.globe}</span><span class="soc-nom">${esc(act.nombre)}</span><span class="soc-ch">${ICO.chev}</span></button>
+    <div class="soc-pan" role="listbox" hidden><div class="soc-g">Regiones</div>${S.regiones.map(x => `<button type="button" class="soc-op ${x.id === S.region ? 'sel' : ''}" role="option" aria-selected="${x.id === S.region}" data-region="${esc(x.id)}">
+        <span class="soc-av">${ICO.globe}</span><span class="soc-t">${esc(x.nombre)}<small>${x.moneda === 'EUR' ? 'Euros' : 'Dólares'}</small></span><span class="soc-ok">${ICO.check}</span></button>`).join('')}
+      ${S.regiones.length < 2 ? '<p class="soc-nota">Ves solo esta región. Las regiones salen de las sociedades que tenés asignadas en el portal.</p>' : ''}</div></div>`;
+}
+function elegirRegion(id) {
+  S.region = id;
+  try { localStorage.setItem('ventas_region', id); } catch { /* sin storage */ }
+  router();
+}
+function conectarRegion() {
+  const w = $('#soc-sel');
+  if (!w) return;
+  const btn = $('.soc-btn', w), pan = $('.soc-pan', w);
+  const cerrar = () => { pan.hidden = true; btn.setAttribute('aria-expanded', 'false'); document.removeEventListener('mousedown', fuera, true); document.removeEventListener('keydown', tecla, true); };
+  const fuera = (e) => { if (!w.contains(e.target)) cerrar(); };
+  const tecla = (e) => { if (e.key === 'Escape') { cerrar(); btn.focus(); } };
+  btn.onclick = () => {
+    if (!pan.hidden) return cerrar();
+    pan.hidden = false; btn.setAttribute('aria-expanded', 'true');
+    document.addEventListener('mousedown', fuera, true); document.addEventListener('keydown', tecla, true);
+    ($('.soc-op.sel', pan) || $('.soc-op', pan))?.focus();
+  };
+  $$('.soc-op', pan).forEach(o => o.onclick = () => { cerrar(); if (o.dataset.region !== S.region) elegirRegion(o.dataset.region); });
+}
+
+async function router() {
+  if (!S.token) return vistaLogin();
+  if (!S.regiones.length) return vistaSinRegion();
+  let h = location.hash;
+  let r = RUTAS.find(x => x.re.test(h));
+  if (!r || (r.admin && !esAdmin())) { h = rutaInicial(); history.replaceState(null, '', location.pathname + location.search + h); r = RUTAS.find(x => x.re.test(h)); }
+  const m = h.match(r.re) || [];
+  const clave = [S.user.id, S.user.rol, S.ro, S.region, S.regiones.length].join('|');
+  if (S.marco !== clave || !$('#vista')) {
+    $('#app').innerHTML = shell(r);
+    S.marco = clave;
+    conectarRegion();
+  } else {
+    $$('.side .nav a, .mnav a').forEach(a => { const on = a.getAttribute('href') === '#/' + r.nav; a.classList.toggle('activo', on); on ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'); });
+    const cr = $('header.top .crumbs'); if (cr) cr.innerHTML = r.miga;
+  }
+  $('#b-actualizar').onclick = actualizar;
+  $('#b-tema').onclick = alternarTema;
+  const bg = $('#buscar-global');
+  bg.value = S.q;
+  bg.oninput = () => { S.q = bg.value.trim(); filtrarLocales(); };
+  bg.onkeydown = (e) => { if (e.key === 'Escape' && bg.value) { e.preventDefault(); bg.value = ''; S.q = ''; filtrarLocales(); } };
+  const redibujo = document.documentElement.classList.contains('redibujo-suave');
+  if (!redibujo) window.scrollTo(0, 0);
+  try { await r.v($('#vista'), ...m.slice(1)); filtrarLocales(); }
+  catch (e) {
+    if (S.token && $('#vista')) {
+      $('#vista').innerHTML = `<div class="panel panel-pad"><h2>No se pudo cargar</h2><p class="muted">${esc(e.message)}</p><button class="btn btn-acento" id="b-reint">${ICO.refresh}Reintentar</button></div>`;
+      $('#b-reint').onclick = () => router();
+    }
+  }
+}
+// El buscador de arriba filtra los locales de las tablas de la pantalla, mientras escribís
+function filtrarLocales() {
+  const q = sinTilde(S.q);
+  $$('#vista [data-local]').forEach(tr => { tr.hidden = !!q && !sinTilde(tr.dataset.local).includes(q); });
+}
+const sinTilde = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+
+function vistaSinRegion() {
+  S.marco = null;
+  $('#app').innerHTML = `<div class="vacio" style="padding-top:18vh"><span class="grande">No tenés regiones asignadas</span>
+    Las ventas se ven por región (Estados Unidos o Europa) según las sociedades que tenés en el portal.<br>Pedile a un administrador que te las asigne.
+    <p><a class="btn btn-negro" href="${PORTAL}" style="text-decoration:none">Ir al portal</a></p></div>`;
+}
+
+async function actualizar() {
+  const b = $('#b-actualizar');
+  if (b) b.classList.add('girando');
+  try {
+    const regSW = 'serviceWorker' in navigator ? await navigator.serviceWorker.getRegistration() : null;
+    if (regSW) { await regSW.update().catch(() => null); if (regSW.waiting || regSW.installing) { location.reload(); return; } }
+    try { const pre = rapidaClave(''); Object.keys(localStorage).filter(k => k.startsWith(pre)).forEach(k => localStorage.removeItem(k)); } catch (e) { /* sin storage */ }
+    const y = await api('/api/yo'); S.user = y.usuario; S.ro = !!y.usuario.solo_lectura; ponerRegiones(y.regiones);
+    await router();
+    toast('Actualizado');
+  } catch (e) { toast(e.message, true); }
+  finally { const x = $('#b-actualizar'); if (x) x.classList.remove('girando'); }
+}
+
+async function iniciar() {
+  if (await canjearAcceso() === 'redirigiendo') return;
+  if (!S.token) return vistaLogin();
+  try {
+    const r = await api('/api/yo');
+    S.user = r.usuario; S.ro = !!r.usuario.solo_lectura;
+    ponerRegiones(r.regiones);
+  } catch (e) { if (S.token) { $('#app').innerHTML = `<div class="vacio"><span class="grande">No se pudo conectar</span>${esc(e.message)}<p><button class="btn btn-acento" onclick="location.reload()">Reintentar</button></p></div>`; } return; }
+  if (!location.hash || !RUTAS.some(x => x.re.test(location.hash))) history.replaceState(null, '', location.pathname + location.search + rutaInicial());
+  await router();
+}
+window.addEventListener('hashchange', router);
+document.addEventListener('DOMContentLoaded', iniciar);
+document.addEventListener('keydown', (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { const b = $('#buscar-global'); if (b) { e.preventDefault(); b.focus(); b.select(); } }
+});
+
+// Precarga silenciosa: mientras se mira el Inicio, se trae de fondo lo que se abre después.
+function precargar() {
+  const ir = () => {
+    if (!S.token || !S.region) return;
+    const P = S.fp || filtrosPeriodo();
+    api(urlPeriodo(P)).catch(() => null);
+    api(urlMeses()).catch(() => null);
+  };
+  (window.requestIdleCallback || ((f) => setTimeout(f, 600)))(ir);
+}
+
+// ---------------------------------------------------------------------------
+//  Piezas comunes
+// ---------------------------------------------------------------------------
+const kpi = (et, val, sub = '', { href = '', clase = '' } = {}) => href
+  ? `<a class="kpi ${clase}" href="${href}"><div class="et">${et}</div><div class="val">${val}</div>${sub ? `<div class="sub">${sub}</div>` : ''}</a>`
+  : `<div class="kpi ${clase}"><div class="et">${et}</div><div class="val">${val}</div>${sub ? `<div class="sub">${sub}</div>` : ''}</div>`;
+
+// Tabla por local: venta, variación, tickets, ticket promedio y participación. Subtotales de propios y franquicias.
+function tablaLocales(locs, act, ant, { completo = true } = {}) {
+  const todos = [...locs.map(l => l.local), ...Object.keys(act || {}).filter(l => !locs.some(x => x.local === l))];
+  const grupoDe = Object.fromEntries(locs.map(l => [l.local, l.grupo || '']));
+  const tot = todos.reduce((s, l) => s + (act[l]?.venta || 0), 0);
+  const suma = (lista, src) => lista.reduce((s, l) => ({ venta: s.venta + (src[l]?.venta || 0), tickets: s.tickets + (src[l]?.tickets || 0) }), { venta: 0, tickets: 0 });
+  const sumaComp = (lista) => lista.reduce((s, l) => (ant[l]?.venta || 0) > 0 ? s + (act[l]?.venta || 0) : s, 0);
+  const fila = (nombre, a, b, { clase = '', local = true, ventaComp = null } = {}) => {
+    const part = tot ? (a.venta / tot) : 0;
+    return `<tr class="${clase}" ${local ? `data-local="${esc(nombre)}"` : ''}><td><b>${esc(nombre)}</b></td>
+      <td class="num">${money(a.venta)}</td><td class="num">${variacion(ventaComp ?? a.venta, b?.venta, { completo, chico: true })}</td>
+      <td class="num col-tk">${num(a.tickets)}</td><td class="num col-tk">${money(ticketProm(a), { dec: 2 })}</td>
+      <td class="col-part">${local ? `<div class="part"><div class="track"><i style="width:${(part * 100).toFixed(1)}%"></i></div><span>${(part * 100).toLocaleString('es-AR', { maximumFractionDigits: 1 })}%</span></div>` : ''}</td></tr>`;
+  };
+  const grupos = [...new Set(todos.map(l => grupoDe[l] || ''))];
+  let cuerpo = '';
+  if (grupos.length > 1) {
+    for (const g of grupos) {
+      const ls = todos.filter(l => (grupoDe[l] || '') === g);
+      cuerpo += ls.map(l => fila(l, act[l] || { venta: 0, tickets: 0 }, ant[l])).join('');
+      cuerpo += fila(`Subtotal ${g ? g.toLowerCase() : 'otros'}`, suma(ls, act), suma(ls, ant), { clase: 'subt', local: false, ventaComp: sumaComp(ls) });
+    }
+  } else cuerpo = todos.map(l => fila(l, act[l] || { venta: 0, tickets: 0 }, ant[l])).join('');
+  return `<div class="tabla-wrap"><table class="t-locales"><thead><tr><th>Local</th><th class="num">Venta</th><th class="num">vs. año anterior</th><th class="num col-tk">Tickets</th><th class="num col-tk">Ticket prom.</th><th class="col-part">Participación</th></tr></thead>
+    <tbody>${cuerpo}</tbody><tfoot>${fila('Total', suma(todos, act), suma(todos, ant), { clase: 'tot', local: false, ventaComp: sumaComp(todos) })}</tfoot></table></div>`;
+}
+
+// ---------------------------------------------------------------------------
+//  Gráfico: barras (este año) + línea (año anterior), con detalle al pasar el mouse o tocar
+// ---------------------------------------------------------------------------
+// Se dibuja al ancho real del recuadro (sin estirar letras ni puntos) y se vuelve a dibujar si cambia el ancho.
+const GRAFS = new Map(); let grafN = 0;
+function grafico(puntos, { alto = 220, etiquetaCada = 1 } = {}) {
+  if (!puntos.length) return '<div class="vacio">Sin datos.</div>';
+  const id = 'g' + (++grafN);
+  GRAFS.set(id, { puntos, alto, etiquetaCada });
+  const hayB = puntos.some(p => p.b != null);
+  return `<div class="graf" data-g="${id}"><div class="g-ley"><span><i class="lz-a"></i>Este período</span>${hayB ? '<span><i class="lz-b"></i>Año anterior</span>' : ''}</div>
+    <div class="g-svg" style="height:${alto}px"></div><div class="g-tip" hidden></div></div>`;
+}
+function dibujarGrafico(gr) {
+  const cfg = GRAFS.get(gr.dataset.g); if (!cfg) return;
+  const caja = $('.g-svg', gr), W = Math.max(280, Math.round(caja.clientWidth || 600));
+  if (gr.dataset.w === String(W)) return;
+  gr.dataset.w = String(W);
+  const { puntos, alto: H } = cfg, n = puntos.length;
+  const ml = 64, mr = 8, mt = 10, mb = 24;
+  // en pantallas chicas se muestran menos etiquetas abajo
+  const cada = Math.max(cfg.etiquetaCada, Math.ceil(n / Math.max(4, Math.floor((W - ml) / 46))));
+  const max = Math.max(1, ...puntos.map(p => Math.max(p.a || 0, p.b || 0)));
+  const paso = (() => { const crudo = max / 4, p10 = 10 ** Math.floor(Math.log10(crudo)); return [1, 2, 2.5, 5, 10].map(k => k * p10).find(k => k >= crudo); })();
+  const top = paso * Math.ceil(max / paso);
+  const y = (v) => mt + (H - mt - mb) * (1 - v / top);
+  const bw = (W - ml - mr) / n, barra = Math.max(3, Math.min(30, bw * 0.62));
+  const cx = (i) => ml + bw * i + bw / 2;
+  let g = '';
+  for (let v = 0; v <= top + 1e-9; v += paso) g += `<line x1="${ml}" x2="${W - mr}" y1="${y(v)}" y2="${y(v)}" class="g-grid"/><text x="${ml - 8}" y="${y(v) + 4}" class="g-eje" text-anchor="end">${esc(moneyCorto(v))}</text>`;
+  const barras = puntos.map((p, i) => {
+    if (p.a == null || p.a <= 0) return '';
+    const h = y(0) - y(p.a), r = Math.min(4, barra / 2, h);
+    const x0 = cx(i) - barra / 2, y0 = y(p.a);
+    return `<path class="g-a${p.parcial ? ' parcial' : ''}" d="M${x0},${y(0)} V${y0 + r} Q${x0},${y0} ${x0 + r},${y0} H${x0 + barra - r} Q${x0 + barra},${y0} ${x0 + barra},${y0 + r} V${y(0)} Z"/>`;
+  }).join('');
+  let linea = '', seg = [];
+  puntos.forEach((p, i) => { if (p.b != null) seg.push(`${cx(i)},${y(p.b)}`); else { if (seg.length) linea += 'M' + seg.join(' L'); seg = []; } });
+  if (seg.length) linea += 'M' + seg.join(' L');
+  const marcas = bw >= 14 ? puntos.map((p, i) => p.b == null ? '' : `<circle cx="${cx(i)}" cy="${y(p.b)}" r="3.5" class="g-bp"/>`).join('') : '';
+  const etq = puntos.map((p, i) => i % cada === 0 ? `<text x="${cx(i)}" y="${H - 6}" class="g-eje" text-anchor="middle">${esc(p.etq)}</text>` : '').join('');
+  const hits = puntos.map((p, i) => `<rect class="g-hit" data-i="${i}" x="${ml + bw * i}" y="${mt}" width="${bw}" height="${H - mt - mb}"/>`).join('');
+  caja.innerHTML = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="Gráfico de ventas">${g}${barras}<path d="${linea}" class="g-b"/>${marcas}${etq}<line class="g-cruz" x1="0" x2="0" y1="${mt}" y2="${y(0)}" visibility="hidden"/>${hits}</svg>`;
+  const tip = $('.g-tip', gr), cruz = $('.g-cruz', caja), svg = $('svg', caja);
+  const mostrar = (rect) => {
+    const p = puntos[Number(rect.dataset.i)]; if (!p) return;
+    const x = Number(rect.getAttribute('x')) + Number(rect.getAttribute('width')) / 2;
+    cruz.setAttribute('x1', x); cruz.setAttribute('x2', x); cruz.setAttribute('visibility', 'visible');
+    tip.innerHTML = `<b>${esc(p.largo || p.etq)}</b>
+      <div><i class="lz-a"></i>${p.a == null ? 'sin datos' : money(p.a)}${p.ta ? ` <small>· ${num(p.ta)} tickets</small>` : ''}</div>
+      ${p.b != null || p.largoB ? `<div><i class="lz-b"></i>${p.b == null ? 'sin datos' : money(p.b)}${p.largoB ? ` <small>· ${esc(p.largoB)}</small>` : ''}</div>` : ''}
+      ${p.a != null && p.b ? `<div class="tv">${variacion(p.a, p.b, { chico: true })}</div>` : ''}`;
+    tip.hidden = false;
+    tip.style.left = Math.max(0, x + 14 + tip.offsetWidth > W ? x - tip.offsetWidth - 14 : x + 14) + 'px';
+  };
+  $$('.g-hit', svg).forEach(h => { h.onmouseenter = () => mostrar(h); h.onclick = () => mostrar(h); });
+  svg.onmouseleave = () => { tip.hidden = true; cruz.setAttribute('visibility', 'hidden'); };
+}
+function conectarGrafico(root) {
+  $$('.graf[data-g]', root).forEach(gr => {
+    dibujarGrafico(gr);
+    if (window.ResizeObserver && !gr._ro) { gr._ro = new ResizeObserver(() => dibujarGrafico(gr)); gr._ro.observe($('.g-svg', gr)); }
+  });
+}
+
+// ---------------------------------------------------------------------------
+//  INICIO
+// ---------------------------------------------------------------------------
+async function vistaInicio(el) {
+  const t = await api('/api/tablero?region=' + S.region);
+  if (t.ultimo_dia) S.ultimo[S.region] = t.ultimo_dia;
+  precargar();
+  const primerNombre = String(S.user.nombre || '').split(' ')[0];
+  const hora = new Date().getHours();
+  const saludo = hora < 13 ? 'Buen día' : hora < 20 ? 'Buenas tardes' : 'Buenas noches';
+  if (!t.ultimo_dia) {
+    el.innerHTML = `<div class="encabezado"><div><h1>${saludo}${primerNombre ? ', ' + esc(primerNombre) : ''}</h1><p>Ventas de ${esc(reg().nombre)}</p></div></div>
+      <div class="panel"><div class="vacio"><span class="grande">Todavía no llegaron ventas de ${esc(reg().nombre)}</span>Las manda el robot del reporte diario después de mandar el mail. Si ya lo configuraste, aparecen mañana a la mañana.</div></div>`;
+    return;
+  }
+  const u = t.ultimo_dia, mesK = u.slice(0, 7);
+  const vista = S.vi || 'mes';
+  const tpM = ticketProm(t.mes.actual), tpMc = ticketProm(comp(t.mes.actual)), tpMa = ticketProm(t.mes.anterior);
+  const ayerSub = `${variacion(comp(t.ayer.actual).venta, t.ayer.anterior.venta)} · ${num(t.ayer.actual.tickets)} tickets`;
+  const fuente = { ayer: t.ayer, mes: t.mes, anio: t.anio }[vista];
+  const titulos = { ayer: `${diaCorto(u)} ${fechaLarga(u)}`, mes: `${MESES_L[+mesK.slice(5) - 1]}, del 1 al ${+u.slice(8)}`, anio: `${u.slice(0, 4)}, hasta el ${fechaLarga(u)}` };
+  const pd = t.diario.map(d => ({ etq: String(+d.fecha.slice(8)), largo: `${diaCorto(d.fecha)} ${fechaLarga(d.fecha)}`, a: d.actual?.venta ?? null, ta: d.actual?.tickets, b: d.anterior?.venta ?? null, largoB: d.anterior ? `${diaCorto(espejoF(d.fecha))} del año anterior` : '' }));
+  const pm = t.meses.map(m => ({ etq: MESES_C[+m.mes.slice(5) - 1], largo: nomMes(m.mes, true) + (m.parcial ? ' (en curso)' : ''), a: m.actual, b: m.anterior, parcial: m.parcial }));
+  el.innerHTML = `<div class="encabezado"><div><h1>${saludo}${primerNombre ? ', ' + esc(primerNombre) : ''}</h1>
+      <p>Ventas de ${esc(reg().nombre)} · último día cargado: <b>${esc(diaCorto(u))} ${esc(fechaLarga(u))}</b> · siempre contra las mismas fechas del año anterior</p></div></div>
+    <div class="kpis">
+      ${kpi(`Mes en curso · ${esc(MESES_L[+mesK.slice(5) - 1])}`, money(t.mes.actual.venta), `${variacion(comp(t.mes.actual).venta, t.mes.anterior.venta, { completo: t.mes.anterior.completo })} · ${num(t.mes.actual.tickets)} tickets`, { clase: 'pista' })}
+      ${kpi(`Último día · ${esc(fechaLarga(u))}`, money(t.ayer.actual.venta), ayerSub)}
+      ${kpi(`Año ${u.slice(0, 4)}`, money(t.anio.actual.venta), variacion(comp(t.anio.actual).venta, t.anio.anterior.venta, { completo: t.anio.anterior.completo }))}
+      ${kpi('Ticket promedio del mes', money(tpM, { dec: 2 }), tpMa ? `${variacion(tpMc, tpMa)} · antes ${money(tpMa, { dec: 2 })}` : 'sin comparable')}
+      ${kpi('Últimos 12 meses', money(t.doce.actual.venta), `${variacion(comp(t.doce.actual).venta, t.doce.anterior.venta, { completo: t.doce.anterior.completo })} · ${esc(nomMes(t.doce.desde))} a ${esc(nomMes(t.doce.hasta))}`)}
+    </div>
+    <div class="panel" style="margin-bottom:16px"><div class="panel-titulo"><h2>Por local · ${esc(titulos[vista])}</h2>
+        <div class="seg seg-f" id="seg-vi" style="margin:0">${[['ayer', 'Último día'], ['mes', 'Mes'], ['anio', 'Año']].map(([k, x]) => `<button type="button" data-v="${k}" class="${vista === k ? 'on' : ''}">${x}</button>`).join('')}</div></div>
+      ${tablaLocales(t.locales, fuente.por_local.actual, fuente.por_local.anterior, { completo: fuente.anterior.completo })}
+      ${notaNuevos(fuente.actual)}${fuente.anterior.completo ? '' : '<p class="nota-tabla">* Al año anterior le faltan días en este período: la comparación es parcial.</p>'}</div>
+    <div class="dos">
+      <div class="panel"><div class="panel-titulo"><h2>Día a día · ${esc(nomMes(mesK, true))}</h2><a class="btn btn-chico" href="#/periodo">Comparar otro período</a></div><div class="panel-pad">${grafico(pd, { etiquetaCada: 3 })}</div></div>
+      <div class="panel"><div class="panel-titulo"><h2>Mes a mes · ${u.slice(0, 4)}</h2><a class="btn btn-chico" href="#/meses">Ver por local</a></div><div class="panel-pad">${grafico(pm)}</div></div>
+    </div>
+    ${pieEnvio(t.envio)}`;
+  conectarGrafico(el);
+  $('#seg-vi').onclick = (e) => { const b = e.target.closest('[data-v]'); if (!b) return; S.vi = b.dataset.v; redibujoSuave(() => vistaInicio(el)); };
+}
+const pieEnvio = (e) => e ? `<p class="pie-envio">Datos recibidos del reporte diario el ${esc(fmtFH(e.at))}</p>` : '';
+
+// ---------------------------------------------------------------------------
+//  COMPARAR PERÍODOS
+// ---------------------------------------------------------------------------
+function inicioSemanaF(s) { const d = new Date(s + 'T12:00:00Z'); const w = (d.getUTCDay() + 6) % 7; return sumarDiasF(s, -w); }
+function finMes(k) { const [y, m] = k.split('-').map(Number); return new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10); }
+function presetRango(p, ult) {
+  const u = ult || diaAR(-1);
+  if (p === 'ayer') return [u, u];
+  if (p === '7') return [sumarDiasF(u, -6), u];
+  if (p === 'sem') return [inicioSemanaF(u), u];
+  if (p === 'semant') { const i = sumarDiasF(inicioSemanaF(u), -7); return [i, sumarDiasF(i, 6)]; }
+  if (p === 'mes') return [u.slice(0, 7) + '-01', u];
+  if (p === 'mesant') { const d = new Date(Date.UTC(+u.slice(0, 4), +u.slice(5, 7) - 2, 1)).toISOString().slice(0, 7); return [d + '-01', finMes(d)]; }
+  if (p === 'anio') return [u.slice(0, 4) + '-01-01', u];
+  return null;
+}
+const PRESETS = [['ayer', 'Último día'], ['7', '7 días'], ['sem', 'Esta semana'], ['semant', 'Semana pasada'], ['mes', 'Este mes'], ['mesant', 'Mes pasado'], ['anio', 'Este año']];
+function filtrosPeriodo() { const [d, h] = presetRango('mesant', S.ultimo[S.region]); return { preset: 'mesant', desde: d, hasta: h }; }
+const urlPeriodo = (P) => `/api/periodo?region=${S.region}&desde=${P.desde}&hasta=${P.hasta}`;
+
+async function vistaPeriodo(el) {
+  if (!S.fp || S.fp.region !== S.region) S.fp = { ...filtrosPeriodo(), region: S.region };
+  const P = S.fp;
+  el.innerHTML = `<div class="encabezado"><div><h1>Comparar períodos</h1><p>Elegí un rango y se compara solo contra las mismas fechas del año anterior.</p></div>
+      <div class="acciones"><button class="btn" id="b-csv">${ICO.download}Bajar a Excel</button></div></div>
+    <div class="panel" style="margin-bottom:16px"><div class="filtros">
+      <div class="seg seg-f" id="presets" style="margin:0">${PRESETS.map(([v, x]) => `<button type="button" data-p="${v}" class="${P.preset === v ? 'on' : ''}">${x}</button>`).join('')}</div>
+      <div class="campo"><label for="p-d">Desde</label><input type="date" id="p-d" value="${esc(P.desde)}" required></div>
+      <div class="campo"><label for="p-h">Hasta</label><input type="date" id="p-h" value="${esc(P.hasta)}" required></div>
+    </div></div>
+    <div id="per"><div class="vacio"><span class="cargando"></span></div></div>`;
+  let datos = null;
+  const cargar = async () => {
+    const r = await api(urlPeriodo(P));
+    if (P !== S.fp) return;
+    datos = r; if (r.ultimo_dia) S.ultimo[S.region] = r.ultimo_dia;
+    pintar();
+  };
+  const pintar = () => {
+    const r = datos, a = $('#per');
+    const tpa = ticketProm(r.actual), tpc = ticketProm(comp(r.actual)), tpb = ticketProm(r.anterior);
+    const n = r.diario.length;
+    const pts = n <= 62
+      ? r.diario.map(d => ({ etq: n <= 16 ? `${diaCorto(d.fecha)} ${+d.fecha.slice(8)}` : String(+d.fecha.slice(8)), largo: `${diaCorto(d.fecha)} ${fechaLarga(d.fecha)}`, a: d.actual?.venta ?? null, ta: d.actual?.tickets, b: d.anterior?.venta ?? null }))
+      : agruparPorMes(r.diario);
+    const faltan = r.actual.esperados - r.actual.dias;
+    a.innerHTML = `<h2 class="titular">${esc(rangoTxt(r.desde, r.hasta))} <span class="muted">vs. ${esc(rangoTxt(r.desde_ant, r.hasta_ant))}</span></h2>
+      ${faltan > 0 ? `<p class="txt-warn small">${faltan === r.actual.esperados ? 'No hay ventas cargadas en este rango.' : `Faltan ${faltan} día${faltan > 1 ? 's' : ''} del rango (todavía no llegaron o el robot no los mandó).`}</p>` : ''}
+      <div class="kpis">
+        ${kpi('Venta', money(r.actual.venta), `${variacion(comp(r.actual).venta, r.anterior.venta, { completo: r.anterior.completo })} · antes ${money(r.anterior.venta)}`, { clase: 'pista' })}
+        ${kpi('Tickets', num(r.actual.tickets), `${variacion(comp(r.actual).tickets, r.anterior.tickets, { completo: r.anterior.completo })} · antes ${num(r.anterior.tickets)}`)}
+        ${kpi('Ticket promedio', money(tpa, { dec: 2 }), tpb ? `${variacion(tpc, tpb)} · antes ${money(tpb, { dec: 2 })}` : 'sin comparable')}
+        ${kpi('Venta por día', money(r.actual.dias ? r.actual.venta / r.actual.dias : null), `${r.actual.dias} día${r.actual.dias === 1 ? '' : 's'} con ventas`)}
+      </div>
+      <div class="panel" style="margin-bottom:16px"><div class="panel-titulo"><h2>Por local</h2></div>
+        ${tablaLocales(r.locales, r.por_local.actual, r.por_local.anterior, { completo: r.anterior.completo })}
+        ${notaNuevos(r.actual)}${r.anterior.completo ? '' : '<p class="nota-tabla">* Al año anterior le faltan días en este período: la comparación es parcial.</p>'}</div>
+      <div class="panel"><div class="panel-titulo"><h2>${n <= 62 ? 'Día a día' : 'Mes a mes'}</h2></div><div class="panel-pad">${grafico(pts, { etiquetaCada: n > 31 && n <= 62 ? 4 : n > 16 && n <= 62 ? 2 : 1 })}</div></div>`;
+    conectarGrafico(a);
+    filtrarLocales();
+  };
+  const elegir = (preset) => {
+    const rg = presetRango(preset, S.ultimo[S.region]);
+    S.fp = { region: S.region, preset, desde: rg[0], hasta: rg[1] };
+    router();
+  };
+  $('#presets').onclick = (e) => { const b = e.target.closest('[data-p]'); if (b) elegir(b.dataset.p); };
+  ['#p-d', '#p-h'].forEach(s => $(s).onchange = () => {
+    const d = $('#p-d').value, h = $('#p-h').value;
+    if (!d || !h) return;
+    if (d > h) return toast('“Desde” tiene que ser antes que “Hasta”', true);
+    S.fp = { region: S.region, preset: '', desde: d, hasta: h };
+    router();
+  });
+  $('#b-csv').onclick = (e) => conBoton(e.currentTarget, () => exportarPeriodo(datos));
+  await cargar();
+}
+function agruparPorMes(diario) {
+  const m = new Map();
+  for (const d of diario) {
+    const k = d.fecha.slice(0, 7), x = m.get(k) || { etq: nomMes(k), largo: nomMes(k, true), a: null, b: null, ta: 0 };
+    if (d.actual) { x.a = (x.a || 0) + d.actual.venta; x.ta += d.actual.tickets; }
+    if (d.anterior) x.b = (x.b || 0) + d.anterior.venta;
+    m.set(k, x);
+  }
+  return [...m.values()];
+}
+
+// ---------------------------------------------------------------------------
+//  MES A MES (por local)
+// ---------------------------------------------------------------------------
+const urlMeses = () => `/api/meses?region=${S.region}`;
+async function vistaMeses(el) {
+  const r = await api(urlMeses());
+  const modo = S.mm || 'venta';
+  const locs = [...r.locales.map(l => l.local)];
+  r.meses.forEach(m => Object.keys(m.actual || {}).forEach(l => { if (!locs.includes(l)) locs.push(l); }));
+  const val = (m, l) => {
+    const a = l ? m.actual?.[l] : sumaLoc(m.actual), b = l ? m.anterior?.[l] : sumaLoc(m.anterior);
+    if (modo === 'venta') return a ? num(a.venta) : '—';
+    if (modo === 'tickets') return a ? num(a.tickets) : '—';
+    if (modo === 'ticket') return a && a.tickets ? (a.venta / a.tickets).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '—';
+    return a ? variacion(a.venta, b?.venta, { chico: true }) : '—';
+  };
+  el.innerHTML = `<div class="encabezado"><div><h1>Mes a mes</h1><p>Los últimos 12 meses de cada local de ${esc(reg().nombre)}. El mes en curso va hasta el último día cargado.</p></div>
+      <div class="acciones"><button class="btn" id="b-csv">${ICO.download}Bajar a Excel</button></div></div>
+    <div class="panel"><div class="panel-titulo"><h2>${{ venta: `Venta en ${reg().moneda === 'EUR' ? 'euros' : 'dólares'}`, var: 'Variación contra el mismo mes del año anterior', tickets: 'Tickets', ticket: `Ticket promedio en ${reg().moneda === 'EUR' ? 'euros' : 'dólares'}` }[modo]}</h2>
+        <div class="seg seg-f" id="seg-mm" style="margin:0">${[['venta', 'Venta'], ['var', 'vs. año anterior'], ['tickets', 'Tickets'], ['ticket', 'Ticket prom.']].map(([k, x]) => `<button type="button" data-m="${k}" class="${modo === k ? 'on' : ''}">${x}</button>`).join('')}</div></div>
+      <div class="tabla-wrap tabla-scroll tabla-mm"><table><thead><tr><th class="fija">Local</th>${r.meses.map(m => `<th class="num">${esc(nomMes(m.mes))}${m.parcial ? '*' : ''}</th>`).join('')}</tr></thead>
+        <tbody>${locs.map(l => `<tr data-local="${esc(l)}"><td class="fija"><b>${esc(l)}</b></td>${r.meses.map(m => `<td class="num">${val(m, l)}</td>`).join('')}</tr>`).join('')}</tbody>
+        <tfoot><tr class="tot"><td class="fija"><b>Total</b></td>${r.meses.map(m => `<td class="num">${val(m, null)}</td>`).join('')}</tr></tfoot></table></div>
+      ${r.meses.some(m => m.parcial) ? '<p class="nota-tabla">* Mes en curso, hasta el último día cargado (en “vs. año anterior” se compara contra el mes entero del año anterior: mirá el Inicio o Comparar períodos para el mismo tramo).</p>' : ''}</div>`;
+  $('#seg-mm').onclick = (e) => { const b = e.target.closest('[data-m]'); if (!b) return; S.mm = b.dataset.m; redibujoSuave(() => vistaMeses(el)); };
+  $('#b-csv').onclick = () => exportarMeses(r, locs);
+  const tw = $('.tabla-mm', el); if (tw) tw.scrollLeft = tw.scrollWidth;
+}
+const sumaLoc = (o) => o ? Object.values(o).reduce((s, x) => ({ venta: s.venta + x.venta, tickets: s.tickets + x.tickets }), { venta: 0, tickets: 0 }) : null;
+
+// ---------------------------------------------------------------------------
+//  Excel (CSV con ; y coma decimal, se abre directo en Excel en castellano)
+// ---------------------------------------------------------------------------
+const csvNum = (v, dec = 2) => v == null || isNaN(v) ? '' : Number(v).toFixed(dec).replace('.', ',');
+function bajarCSV(filas, nombre) {
+  const q = (v) => '"' + String(v ?? '').replace(/"/g, '""') + '"';
+  const blob = new Blob(['﻿' + filas.map(f => f.map(q).join(';')).join('\r\n')], { type: 'text/csv;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = nombre; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  toast('Archivo descargado');
+}
+async function exportarPeriodo(r) {
+  if (!r) return;
+  const d = await apiRed(`/api/detalle?region=${S.region}&desde=${r.desde}&hasta=${r.hasta}`);
+  const dAnt = await apiRed(`/api/detalle?region=${S.region}&desde=${r.desde_ant}&hasta=${r.hasta_ant}`);
+  const mon = reg().moneda;
+  const filas = [[`Ventas ${reg().nombre} · ${rangoTxt(r.desde, r.hasta)} vs. ${rangoTxt(r.desde_ant, r.hasta_ant)}`], [],
+    ['Local', `Venta (${mon})`, `Venta año anterior (${mon})`, 'Variación %', 'Tickets', 'Tickets año anterior', 'Ticket promedio', 'Ticket promedio año anterior']];
+  const locs = [...new Set([...r.locales.map(l => l.local), ...Object.keys(r.por_local.actual)])];
+  for (const l of [...locs, null]) {
+    const a = l ? r.por_local.actual[l] : r.actual, b = l ? r.por_local.anterior[l] : r.anterior;
+    filas.push([l || 'Total', csvNum(a?.venta), csvNum(b?.venta), b?.venta ? csvNum(((a?.venta || 0) - b.venta) / b.venta * 100, 1) : '', a?.tickets ?? '', b?.tickets ?? '', csvNum(ticketProm(a)), csvNum(ticketProm(b))]);
+  }
+  filas.push([], ['Detalle por día y local'], ['Fecha', 'Día', 'Local', `Venta (${mon})`, 'Tickets', 'Fecha año anterior', `Venta año anterior (${mon})`, 'Tickets año anterior']);
+  const antMap = new Map(dAnt.filas.map(x => [x.fecha + '|' + x.local, x]));
+  const espejo = (s) => (s.slice(5) === '02-29' ? `${+s.slice(0, 4) - 1}-02-28` : `${+s.slice(0, 4) - 1}${s.slice(4)}`);
+  for (const x of d.filas) { const y = antMap.get(espejo(x.fecha) + '|' + x.local); filas.push([fmtF(x.fecha), diaCorto(x.fecha), x.local, csvNum(x.venta), x.tickets, fmtF(espejo(x.fecha)), csvNum(y?.venta), y?.tickets ?? '']); }
+  bajarCSV(filas, `ventas-${S.region.toLowerCase()}-${r.desde}-al-${r.hasta}.csv`);
+}
+function exportarMeses(r, locs) {
+  const mon = reg().moneda;
+  const filas = [[`Ventas ${reg().nombre} por mes (${mon})`], [], ['Local', 'Dato', ...r.meses.map(m => nomMes(m.mes, true) + (m.parcial ? ' (en curso)' : ''))]];
+  for (const l of [...locs, null]) {
+    const src = (m, k) => l ? m[k]?.[l] : sumaLoc(m[k]);
+    filas.push([l || 'Total', 'Venta', ...r.meses.map(m => csvNum(src(m, 'actual')?.venta))]);
+    filas.push([l || 'Total', 'Venta año anterior', ...r.meses.map(m => csvNum(src(m, 'anterior')?.venta))]);
+    filas.push([l || 'Total', 'Tickets', ...r.meses.map(m => src(m, 'actual')?.tickets ?? '')]);
+  }
+  bajarCSV(filas, `ventas-${S.region.toLowerCase()}-por-mes.csv`);
+}
+
+// ---------------------------------------------------------------------------
+//  CONFIGURACIÓN → Salud (solo admin)
+// ---------------------------------------------------------------------------
+async function vistaConfig(el) {
+  el.innerHTML = `<div class="encabezado"><div><h1>Configuración</h1><p>Que lleguen las ventas de cada región: las mandan los robots de los reportes diarios después de mandar el mail.</p></div></div>
+    <div class="panel"><div class="tabs"><button class="activo">Salud</button></div><div class="panel-pad" id="salud"><div class="vacio"><span class="cargando"></span></div></div></div>`;
+  const s = await api('/api/salud');
+  const hoyF = hoy();
+  const dias = (a, b) => Math.round((new Date(b + 'T12:00:00Z') - new Date(a + 'T12:00:00Z')) / 864e5);
+  $('#salud').innerHTML = saludHtml(s.regiones.map(r => ({
+    titulo: r.nombre, filas: [
+      { ok: !!r.ultimo_dia && dias(r.ultimo_dia, hoyF) <= 3, txtNo: r.ultimo_dia ? 'Atrasado' : 'Falta',
+        t: r.ultimo_dia ? `Último día cargado: ${fmtF(r.ultimo_dia)}` : 'Todavía no llegó ningún dato',
+        det: r.envio ? `El robot mandó datos el ${cfgEsc(fmtFH(r.envio.at))}${r.envio.origen ? ` (${cfgEsc(r.envio.origen)})` : ''}: ${r.envio.dias_cambiados + r.envio.meses_cambiados ? `${num(r.envio.dias_cambiados + r.envio.meses_cambiados)} dato${r.envio.dias_cambiados + r.envio.meses_cambiados === 1 ? '' : 's'} nuevo${r.envio.dias_cambiados + r.envio.meses_cambiados === 1 ? '' : 's'} o corregido${r.envio.dias_cambiados + r.envio.meses_cambiados === 1 ? '' : 's'}` : 'nada nuevo (ya estaba todo)'}.` : 'El robot del reporte diario todavía no mandó nada.',
+        err: r.ultimo_dia && dias(r.ultimo_dia, hoyF) > 3 ? 'Hace más de 3 días que no llegan ventas nuevas: revisá en GitHub (pestaña Actions) que el reporte diario haya corrido.' : '' },
+      { ok: !r.faltan.length, txtNo: 'Revisar', t: r.faltan.length ? `Faltan ${r.faltan.length} día${r.faltan.length > 1 ? 's' : ''} en los últimos 60` : 'Sin días faltantes en los últimos 60',
+        det: r.faltan.length ? cfgEsc(r.faltan.slice(0, 12).map(fmtF).join(', ') + (r.faltan.length > 12 ? '…' : '')) + '. Si el local cerró ese día no hace falta nada; si no, se recupera corriendo “Rescatar historial” en el robot.' : '' },
+      { ok: r.filas > 0, txtNo: 'Vacía', t: 'Historial', det: r.dias_desde ? `Días desde el ${fmtF(r.dias_desde)}${r.meses_desde ? ` · meses desde ${cfgEsc(nomMes(r.meses_desde, true))}` : ''}.` : 'Sin datos.' },
+    ],
+  })));
+}
+
+// ---------------------------------------------------------------------------
+//  Guía de uso
+// ---------------------------------------------------------------------------
+async function vistaGuia(el) {
+  el.innerHTML = `<div class="encabezado"><div><h1>Guía de uso</h1><p>De dónde salen los números y cómo se leen.</p></div></div>
+    <div class="dos"><div class="panel panel-pad guia-txt">
+      <h2 style="margin-bottom:10px">Qué muestra</h2>
+      <p><b>Inicio.</b> El mes en curso, el último día, el año y los últimos 12 meses, cada uno contra el año anterior. Abajo, cada local (con subtotales de propios y franquicias), el día a día del mes y el mes a mes del año.</p>
+      <p><b>Comparar períodos.</b> Elegís cualquier rango (una semana, un mes, una temporada) y se compara contra las mismas fechas del año anterior. Se baja a Excel con el detalle por día y local.</p>
+      <p><b>Mes a mes.</b> Los últimos 12 meses de cada local: venta, variación, tickets o ticket promedio.</p>
+      <p><b>Región.</b> Arriba a la derecha elegís Estados Unidos o Europa (según las sociedades que tengas en el portal). Cada región en su moneda: nunca se mezclan.</p>
+    </div><div class="panel panel-pad guia-txt">
+      <h2 style="margin-bottom:10px">De dónde salen los números</h2>
+      <p><b>Los mismos del mail diario.</b> Cada mañana el robot del reporte lee las ventas (Estados Unidos: el Excel de TouchBistro; Europa: los cierres de caja de cada punto de venta), manda el mail y después le pasa los números a esta app.</p>
+      <p><b>Venta neta</b> (sin impuestos). En Europa se pasa de bruto a neto dividiendo por 1,10, igual que en el mail.</p>
+      <p><b>Año anterior:</b> misma fecha del calendario (el 5 de marzo contra el 5 de marzo), no el mismo día de la semana. Si al año anterior le faltan días, la variación lleva un <b>*</b>; si no hay ventas para comparar, dice “sin comparable”.</p>
+    </div></div>
+    <div class="panel panel-pad guia-txt" style="margin-top:16px"><p><b>Buscar:</b> <kbd>Ctrl</kbd> <kbd>K</kbd> y escribís el nombre de un local para filtrar las tablas. <b>Gráficos:</b> pasá el mouse (o tocá) una barra para ver el detalle.</p></div>`;
+}
+
+// ---------------------------------------------------------------------------
+//  Calendario propio para los campos de fecha (el del navegador no respeta la letra ni los colores del sistema).
+//  En la compu reemplaza al nativo; en el celular se deja el del teléfono, que es más cómodo.
+// ---------------------------------------------------------------------------
+const CAL_MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+function cerrarCalendario() { $('#cal-pop')?.remove(); document.removeEventListener('mousedown', calFuera, true); window.removeEventListener('scroll', cerrarCalendario, true); window.removeEventListener('resize', cerrarCalendario); }
+function calFuera(e) { if (!e.target.closest('#cal-pop') && !e.target.closest('input[type="date"]')) cerrarCalendario(); }
+function abrirCalendario(inp) {
+  cerrarCalendario();
+  const hoy = new Date().toLocaleDateString('sv-SE');
+  const sel = /^\d{4}-\d{2}-\d{2}$/.test(inp.value) ? inp.value : '';
+  let ver = new Date((sel || hoy).slice(0, 7) + '-01T12:00:00');
+  const pop = document.createElement('div');
+  pop.id = 'cal-pop'; pop.className = 'cal-pop'; pop.setAttribute('role', 'dialog'); pop.setAttribute('aria-label', 'Elegir fecha');
+  document.body.appendChild(pop);
+  const fuera = (iso) => (inp.min && iso < inp.min) || (inp.max && iso > inp.max);
+  const elegir = (iso) => { inp.value = iso; inp.dispatchEvent(new Event('input', { bubbles: true })); inp.dispatchEvent(new Event('change', { bubbles: true })); cerrarCalendario(); inp.focus(); };
+  const pintar = () => {
+    const y = ver.getFullYear(), m = ver.getMonth();
+    const ini = new Date(y, m, 1, 12), corr = (ini.getDay() + 6) % 7;   // la semana empieza el lunes
+    const dias = [];
+    for (let i = 0; i < 42; i++) { const d = new Date(y, m, 1 - corr + i, 12); dias.push(d); }
+    pop.innerHTML = `<div class="cal-cab"><button type="button" class="cal-nav" data-n="-1" aria-label="Mes anterior">‹</button><b>${CAL_MESES[m]} ${y}</b><button type="button" class="cal-nav" data-n="1" aria-label="Mes siguiente">›</button></div>
+      <div class="cal-sem">${['lu', 'ma', 'mi', 'ju', 'vi', 'sá', 'do'].map(d => `<span>${d}</span>`).join('')}</div>
+      <div class="cal-dias">${dias.map(d => { const iso = d.toLocaleDateString('sv-SE'); return `<button type="button" data-d="${iso}" class="${d.getMonth() !== m ? 'otro' : ''} ${iso === hoy ? 'hoy' : ''} ${iso === sel ? 'sel' : ''}" ${fuera(iso) ? 'disabled' : ''}>${d.getDate()}</button>`; }).join('')}</div>
+      <div class="cal-pie"><button type="button" class="btn-link" data-hoy ${fuera(hoy) ? 'disabled' : ''}>Hoy</button>${inp.required ? '' : '<button type="button" class="btn-link muted" data-borrar>Borrar</button>'}</div>`;
+    $$('.cal-nav', pop).forEach(b => b.onclick = () => { ver = new Date(ver.getFullYear(), ver.getMonth() + Number(b.dataset.n), 1, 12); pintar(); });
+    $$('[data-d]', pop).forEach(b => b.onclick = () => elegir(b.dataset.d));
+    const bh = $('[data-hoy]', pop); if (bh) bh.onclick = () => elegir(hoy);
+    const bb = $('[data-borrar]', pop); if (bb) bb.onclick = () => elegir('');
+  };
+  pintar();
+  const r = inp.getBoundingClientRect(), alto = pop.offsetHeight, ancho = pop.offsetWidth;
+  const arriba = r.bottom + alto + 8 > window.innerHeight && r.top - alto - 8 > 0;
+  pop.style.top = `${arriba ? r.top - alto - 6 : r.bottom + 6}px`;
+  pop.style.left = `${Math.max(8, Math.min(r.left, window.innerWidth - ancho - 8))}px`;
+  setTimeout(() => { document.addEventListener('mousedown', calFuera, true); window.addEventListener('scroll', cerrarCalendario, true); window.addEventListener('resize', cerrarCalendario); }, 0);
+}
+const CAL_PROPIO = window.matchMedia?.('(pointer: fine)').matches;
+document.addEventListener('click', (e) => {
+  if (!CAL_PROPIO) return;
+  const inp = e.target.closest?.('input[type="date"]');
+  if (!inp || inp.disabled || inp.readOnly) return;
+  e.preventDefault();
+  if ($('#cal-pop')) cerrarCalendario(); else abrirCalendario(inp);
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && $('#cal-pop')) { cerrarCalendario(); return; }
+  if (CAL_PROPIO && e.target.matches?.('input[type="date"]') && (e.key === 'F4' || (e.altKey && e.key === 'ArrowDown'))) { e.preventDefault(); abrirCalendario(e.target); }
+}, true);
+
+// ---- App instalable (celular) ----
+const esStandalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const esIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); S.instalar = e; $$('[data-instalar]').forEach(x => pintarInstalar(x)); });
+window.addEventListener('appinstalled', () => { S.instalar = null; toast('Listo: la app quedó en tu pantalla de inicio'); });
+function pintarInstalar(el) {
+  if (esStandalone()) { el.innerHTML = `<p class="muted">${ICO.check} Ya la estás usando como app instalada.</p>`; return; }
+  if (S.instalar) {
+    el.innerHTML = `<p class="muted">Queda con el logo de Lucciano's en tu pantalla de inicio y abre directo, sin el navegador.</p><button class="btn btn-acento" data-btn-instalar>${ICO.phone}Instalar la app</button>`;
+    $('[data-btn-instalar]', el).onclick = async () => { const p = S.instalar; S.instalar = null; p.prompt(); await p.userChoice.catch(() => null); pintarInstalar(el); };
+    return;
+  }
+  el.innerHTML = esIOS()
+    ? `<p class="muted">En el iPhone, abrí la app en <b>Safari</b>, tocá el botón <b>Compartir</b> (el cuadrado con la flecha para arriba) y elegí <b>“Agregar a inicio”</b>.</p>`
+    : `<p class="muted">Abrí la app en <b>Chrome</b> desde el celular, tocá el menú <b>⋮</b> y elegí <b>“Instalar app”</b> o <b>“Agregar a la pantalla principal”</b>.</p>`;
+}
+async function vistaMiCuenta(el) {
+  const u = S.user || {};
+  el.innerHTML = `<div class="encabezado"><div><h1>Mi cuenta</h1><p>${esc(u.email || '')} · ${esc(nombreRol())}</p></div></div>
+    <div class="panel panel-pad" style="max-width:560px;margin-bottom:16px"><h2 style="margin-bottom:8px">Instalar en el celular</h2><div data-instalar></div></div>
+    <div class="panel panel-pad" style="max-width:560px"><h2 style="margin-bottom:12px">Usuario y contraseña</h2>
+      <p class="muted">Usás el mismo usuario en todas las herramientas de Lucciano's. La contraseña y los permisos se manejan desde el portal.</p>
+      <a class="btn btn-negro" href="${PORTAL}" style="text-decoration:none">Ir al portal</a></div>`;
+  $$('[data-instalar]', el).forEach(x => pintarInstalar(x));
+}
+
+// ===========================================================================
+//  Configuración → Salud — BLOQUE COMÚN (igual en todas las apps; copiado de Asientos)
+// ===========================================================================
+function cfgEstilos() {
+  if (document.getElementById('cfg-comun')) return;
+  document.head.insertAdjacentHTML('beforeend', `<style id="cfg-comun">
+  .cfg { --c-line: var(--line, #e5e3de); --c-mut: var(--muted, var(--mute, var(--ink-soft, #6c6a62))); --c-txt: var(--text, var(--ink, #1c1b16));
+    --c-ok: var(--pos, #1f7a45); --c-okbg: var(--pos-bg, #e6f2ea); --c-neg: var(--neg, #b42318);
+    --c-warn: var(--warn, #a15c07); --c-warnbg: var(--warn-bg, #fdf1dc); --c-s2: var(--surface-2, var(--paper-2, #f0efeb)); --c-s: var(--surface, var(--white, #fff));
+    color: var(--c-txt); }
+  .cfg-t { font-size: 11.5px; font-weight: 700; letter-spacing: .6px; text-transform: uppercase; color: var(--c-mut); margin: 22px 0 6px; }
+  .cfg-t:first-child { margin-top: 2px; }
+  .cfg-f { display: grid; grid-template-columns: 88px minmax(0, 1fr) auto; gap: 14px; align-items: center; padding: 11px 4px; border-top: 1px solid var(--c-line); }
+  .cfg-f:first-of-type { border-top: 0; }
+  .cfg-f b { font-weight: 600; }
+  .cfg-d { font-size: 12.5px; color: var(--c-mut); margin-top: 1px; }
+  .cfg-e { font-size: 12.5px; color: var(--c-neg); margin-top: 3px; }
+  .cfg-a { display: flex; gap: 6px; justify-content: flex-end; flex-wrap: wrap; }
+  .cfg-b { display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; justify-self: start; white-space: nowrap; }
+  .cfg-b::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+  .cfg-b.ok { color: var(--c-ok); background: var(--c-okbg); }
+  .cfg-b.no { color: var(--c-warn); background: var(--c-warnbg); }
+  .cfg-pie { font-size: 12px; color: var(--c-mut); margin-top: 14px; }
+  .cfg-k { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; }
+  .cfg-k > div { border: 1px solid var(--c-line); border-radius: 12px; padding: 12px 14px; background: var(--c-s); }
+  .cfg-k small { display: block; font-size: 11px; font-weight: 700; letter-spacing: .5px; text-transform: uppercase; color: var(--c-mut); }
+  .cfg-k strong { display: block; font-size: 22px; font-weight: 700; margin: 4px 0 2px; font-variant-numeric: tabular-nums; }
+  .cfg-k span { font-size: 12px; color: var(--c-mut); }
+  .cfg-tw { overflow-x: auto; border: 1px solid var(--c-line); border-radius: 12px; }
+  .cfg-tb { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .cfg-tb th { text-align: left; font-size: 11px; font-weight: 700; letter-spacing: .4px; text-transform: uppercase; color: var(--c-mut); background: var(--c-s2); padding: 8px 10px; white-space: nowrap; }
+  .cfg-tb td { padding: 9px 10px; border-top: 1px solid var(--c-line); vertical-align: top; }
+  .cfg-tb .n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .cfg-tb tr.esta td { background: color-mix(in srgb, var(--c-okbg) 55%, transparent); }
+  .cfg-tb tr.tot td { font-weight: 700; }
+  .cfg-tb small { display: block; color: var(--c-mut); font-size: 11.5px; }
+  .cfg-mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; }
+  .cfg-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line, #e5e3de); margin: 0 0 16px; }
+  .cfg-tabs button { border: 0; background: none; padding: 9px 12px; font: inherit; font-weight: 600; font-size: 14px; color: var(--muted, var(--ink-soft, #6c6a62)); cursor: pointer; border-bottom: 2px solid transparent; margin-bottom: -1px; }
+  .cfg-tabs button.on { color: var(--text, var(--ink, #1c1b16)); border-bottom-color: var(--accent, #4f7a28); }
+  @media (max-width: 640px) { .cfg-f { grid-template-columns: 80px minmax(0, 1fr); } .cfg-a { grid-column: 2; justify-content: flex-start; } }
+  </style>`);
+}
+const cfgEsc = (v) => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+// Salud: bloques cortos, una línea por conexión o dato. det/err pueden traer HTML armado por la app (ya escapado).
+function saludHtml(bloques, pie = '') {
+  cfgEstilos();
+  return `<div class="cfg">${bloques.filter(b => b && b.filas.some(Boolean)).map(b => `<div class="cfg-t">${cfgEsc(b.titulo)}</div>
+    ${b.filas.filter(Boolean).map(f => `<div class="cfg-f"><span class="cfg-b ${f.ok ? 'ok' : 'no'}">${f.ok ? 'OK' : (f.txtNo || 'Falta')}</span>
+      <div><b>${cfgEsc(f.t)}</b>${f.det ? `<div class="cfg-d">${f.det}</div>` : ''}${f.err ? `<div class="cfg-e">${f.err}</div>` : ''}</div><div class="cfg-a">${f.accion || ''}</div></div>`).join('')}`).join('')}
+    ${pie ? `<div class="cfg-pie">${pie}</div>` : ''}</div>`;
+}
+
+if ('serviceWorker' in navigator) window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => null));
+
+/* Marco común de Herramientas: botón negro "‹ Herramientas" arriba de la barra lateral y la ruta
+   "Herramientas / Ventas / …" en la barra de arriba. No aparece para quien usa una sola app (operativos). */
+(function marcoHerramientas() {
+  try { if (localStorage.getItem('herr_portal') === '0') return; } catch (e) { /* sin storage */ }
+  document.head.insertAdjacentHTML('beforeend', `<style id="herr-marco">
+    .herr-volver { display: flex !important; align-items: center; gap: 9px; margin: 0 0 14px; padding: 10px 12px !important; border-radius: 12px !important; background: #15140f !important; color: #fff !important; text-decoration: none !important; font: 600 14px/1.1 'Instrument Sans', system-ui, sans-serif !important; box-shadow: none !important; }
+    .herr-volver:hover { background: #2c2a22 !important; }
+    .herr-volver svg { width: 16px !important; height: 16px !important; flex: none; color: #fff !important; }
+    .herr-volver b { flex: 1; font-weight: 600; }
+    .herr-ruta { display: inline-flex; align-items: center; gap: 8px; font-weight: 500; }
+    .herr-ruta a { color: inherit; opacity: .6; text-decoration: none; }
+    .herr-ruta a:hover { opacity: 1; text-decoration: underline; }
+    .herr-ruta i { font-style: normal; opacity: .45; }
+  </style>`);
+  const FLECHA = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>';
+  const GRILLA = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>';
+  const poner = () => {
+    document.querySelectorAll('aside.side').forEach(s => {
+      if (s.querySelector('.herr-volver')) return;
+      const br = s.querySelector(':scope > .brand');
+      (br || s).insertAdjacentHTML(br ? 'afterend' : 'afterbegin', `<a class="herr-volver" href="https://herramientas.luccianos.com.ar" title="Volver a Herramientas">${FLECHA}<b>Herramientas</b>${GRILLA}</a>`);
+    });
+    document.querySelectorAll('header.top .crumbs').forEach(c => {
+      if (!c.querySelector('.herr-ruta')) c.insertAdjacentHTML('afterbegin', `<span class="herr-ruta"><a href="https://herramientas.luccianos.com.ar">Herramientas</a><i>/</i><span>Ventas</span><i>/</i></span> `);
+    });
+  };
+  new MutationObserver(poner).observe(document.documentElement, { childList: true, subtree: true });
+  poner();
+})();
+
+/* ---- Aviso de versión nueva (igual en todas las herramientas): si mientras la app está abierta se publica una
+   versión nueva, aparece abajo "Hay una versión nueva" con el botón Actualizar. Se revisa cada 5 minutos y al volver a la pestaña. ---- */
+(function avisoVersionNueva() {
+  const APP = 'Ventas', MODO = 'v', BUILD = '';   // BUILD = nombre de la versión de esta copia (el mismo que CACHE en sw.js)
+  let mostrado = false, base = null;
+  async function hayNueva() {
+    if (MODO === 'v') {
+      const s = document.querySelector('script[src*="app.js"]');
+      const actual = s && (s.getAttribute('src').match(/[?&]v=([^&]+)/) || [])[1];
+      if (!actual) return false;
+      const html = await (await fetch('index.html', { cache: 'no-store' })).text();
+      const nueva = (html.match(/app\.js\?v=([^"'&]+)/) || [])[1];
+      return !!nueva && nueva !== actual;
+    }
+    if (MODO === 'sw') {
+      const txt = await (await fetch('sw.js', { cache: 'no-store' })).text();
+      const nombre = (txt.match(/CACHE\s*=\s*["']([^"']+)["']/) || [])[1];
+      // si ya se intentó actualizar a esa versión en esta pestaña, no se insiste (evita avisos repetidos)
+      let ya = null; try { ya = sessionStorage.getItem('herr_v_intento'); } catch (e) { /* sin storage */ }
+      return !!nombre && nombre !== BUILD && nombre !== ya;
+    }
+    const html = await (await fetch(location.pathname, { cache: 'no-store' })).text();
+    if (base === null) { base = html; return false; }
+    return html !== base;
+  }
+  async function actualizar(b) {
+    b.disabled = true; b.textContent = 'Actualizando…';
+    if (MODO === 'sw') { try { const t = await (await fetch('sw.js', { cache: 'no-store' })).text(); sessionStorage.setItem('herr_v_intento', (t.match(/CACHE\s*=\s*["']([^"']+)["']/) || [])[1] || ''); } catch (e) { /* nada */ } }
+    try {
+      if (navigator.serviceWorker) for (const r of await navigator.serviceWorker.getRegistrations()) await r.unregister();
+      if ('caches' in window) for (const k of await caches.keys()) await caches.delete(k);
+    } catch (e) { /* igual se recarga */ }
+    location.reload();
+  }
+  function mostrar() {
+    if (mostrado) return; mostrado = true;
+    document.head.insertAdjacentHTML('beforeend', `<style id="herr-version">
+      .herr-version { position: fixed; left: 50%; bottom: calc(18px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); z-index: 9999;
+        display: flex; align-items: center; gap: 14px; padding: 10px 10px 10px 18px; border-radius: 999px; background: #15140f; color: #fff;
+        font: 500 14px/1.2 'Instrument Sans', system-ui, sans-serif; box-shadow: 0 14px 34px rgba(21,20,15,.25); animation: herr-v-in .35s cubic-bezier(.16,1,.3,1); max-width: calc(100vw - 24px); }
+      .herr-version b { font-weight: 600; }
+      .herr-version button { border: 0; border-radius: 999px; padding: 9px 16px; background: #A8C686; color: #1d2f0d; font: 700 13.5px 'Instrument Sans', system-ui, sans-serif; cursor: pointer; white-space: nowrap; }
+      .herr-version button:hover { background: #b9d59a; }
+      @keyframes herr-v-in { from { opacity: 0; transform: translate(-50%, 12px); } }
+      @media (max-width: 860px) { .herr-version { bottom: calc(86px + env(safe-area-inset-bottom, 0px)); } }
+    </style>`);
+    const d = document.createElement('div');
+    d.className = 'herr-version'; d.setAttribute('role', 'status');
+    d.innerHTML = `<span><b>Hay una versión nueva</b> de ${APP}</span><button type="button">Actualizar</button>`;
+    d.querySelector('button').onclick = (e) => actualizar(e.currentTarget);
+    document.body.appendChild(d);
+  }
+  // El botón de actualizar de arriba también trae la versión nueva si la hay (nadie tiene que saber Ctrl+F5)
+  document.addEventListener('click', (e) => {
+    const b = e.target && e.target.closest && e.target.closest('#b-actualizar, #v-refrescar');
+    if (b) hayNueva().then(n => { if (n) actualizar(document.createElement('button')); }).catch(() => null);
+  }, true);
+  const revisar = () => { if (!mostrado && navigator.onLine !== false) hayNueva().then(n => { if (n) mostrar(); }).catch(() => null); };
+  setTimeout(revisar, 4000);
+  setInterval(revisar, 5 * 60e3);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') revisar(); });
+})();
+
