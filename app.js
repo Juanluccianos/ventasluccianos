@@ -352,6 +352,7 @@ const RUTAS = [
   { re: /^#\/inicio$/, v: vistaInicio, nav: 'inicio', miga: 'Reportes / <b>Inicio</b>' },
   { re: /^#\/periodo$/, v: vistaPeriodo, nav: 'periodo', miga: 'Reportes / <b>Comparar períodos</b>' },
   { re: /^#\/meses$/, v: vistaMeses, nav: 'meses', miga: 'Reportes / <b>Mes a mes</b>' },
+  { re: /^#\/local\/(.+)$/, v: vistaLocal, nav: 'inicio', miga: 'Reportes / <b>Local</b>' },
   { re: /^#\/config$/, v: vistaConfig, nav: 'config', miga: '<b>Configuración</b>', admin: true },
   { re: /^#\/guia$/, v: vistaGuia, nav: 'guia', miga: '<b>Guía de uso</b>' },
   { re: /^#\/cuenta$/, v: vistaMiCuenta, nav: '', miga: '<b>Mi cuenta</b>' },
@@ -459,6 +460,11 @@ function filtrarLocales() {
   const q = sinTilde(S.q);
   $$('#vista [data-local]').forEach(tr => { tr.hidden = !!q && !sinTilde(tr.dataset.local).includes(q); });
 }
+// Tocar un local en cualquier tabla abre su ficha
+document.addEventListener('click', (e) => {
+  const tr = e.target.closest && e.target.closest('#vista tr[data-ir]');
+  if (tr) location.hash = '#/local/' + encodeURIComponent(tr.dataset.ir);
+});
 const sinTilde = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 
 function vistaSinRegion() {
@@ -526,7 +532,7 @@ function tablaLocales(locs, act, ant, { completo = true } = {}) {
   const sumaComp = (lista) => lista.reduce((s, l) => (ant[l]?.venta || 0) > 0 ? s + (act[l]?.venta || 0) : s, 0);
   const fila = (nombre, a, b, { clase = '', local = true, ventaComp = null } = {}) => {
     const part = tot ? (a.venta / tot) : 0;
-    return `<tr class="${clase}" ${local ? `data-local="${esc(nombre)}"` : ''}><td><b>${esc(nombre)}</b></td>
+    return `<tr class="${clase}${local ? ' click' : ''}" ${local ? `data-local="${esc(nombre)}" data-ir="${esc(nombre)}" title="Ver el detalle de ${esc(nombre)}"` : ''}><td><b>${esc(nombre)}</b>${local ? ` <span class="ir-local">${ICO.arrow}</span>` : ''}</td>
       <td class="num">${money(a.venta)}</td><td class="num">${variacion(ventaComp ?? a.venta, b?.venta, { completo, chico: true })}</td>
       <td class="num col-tk">${num(a.tickets)}</td><td class="num col-tk">${money(ticketProm(a), { dec: 2 })}</td>
       <td class="col-part">${local ? `<div class="part"><div class="track"><i style="width:${(part * 100).toFixed(1)}%"></i></div><span>${(part * 100).toLocaleString('es-AR', { maximumFractionDigits: 1 })}%</span></div>` : ''}</td></tr>`;
@@ -658,6 +664,73 @@ async function redibujarYa(dibujar) { const y = window.scrollY; await dibujar();
 const pieEnvio = (e) => e ? `<p class="pie-envio">Datos recibidos del reporte diario el ${esc(fmtFH(e.at))}</p>` : '';
 
 // ---------------------------------------------------------------------------
+//  FICHA DE UN LOCAL
+// ---------------------------------------------------------------------------
+const DIAS_SEM = ['lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado', 'domingo'];
+const diaSemIdx = (f) => (new Date(f + 'T12:00:00Z').getUTCDay() + 6) % 7;
+async function vistaLocal(el, nombreCod) {
+  const nombre = decodeURIComponent(nombreCod);
+  const r = await api(`/api/local?region=${S.region}&local=${encodeURIComponent(nombre)}`);
+  const u = r.ultimo_dia;
+  const por = new Map(r.dias.map(d => [d.fecha, d]));
+  const venta = (f) => por.get(f)?.venta ?? null;
+  // Últimos 30 días, contra la misma fecha del año anterior
+  const d30 = []; for (let i = 29; i >= 0; i--) { const f = sumarDiasF(u, -i), a = por.get(f), b = por.get(espejoF(f)); d30.push({ f, a, b }); }
+  const p30 = d30.map(x => ({ etq: String(+x.f.slice(8)), largo: `${diaCorto(x.f)} ${fechaLarga(x.f)}`, a: x.a?.venta ?? null, ta: x.a?.tickets, b: x.b?.venta ?? null, largoB: x.b ? `${diaCorto(espejoF(x.f))} del año anterior` : '' }));
+  const s30 = d30.reduce((s, x) => ({ a: s.a + (x.a?.venta || 0), b: s.b + (x.b?.venta || 0), ta: s.ta + (x.a?.tickets || 0) }), { a: 0, b: 0, ta: 0 });
+  // Por día de la semana: promedio de las últimas 8 semanas (días con venta) contra las mismas semanas del año anterior
+  const sem = DIAS_SEM.map(() => ({ a: 0, na: 0, b: 0, nb: 0, t: 0 }));
+  for (let i = 0; i < 56; i++) {
+    const f = sumarDiasF(u, -i), k = diaSemIdx(f), a = por.get(f), b = por.get(espejoF(f));
+    if (a && a.venta > 0) { sem[k].a += a.venta; sem[k].na++; sem[k].t += a.tickets; }
+    if (b && b.venta > 0) { sem[k].b += b.venta; sem[k].nb++; }
+  }
+  const psem = sem.map((x, k) => ({ etq: DIAS_SEM[k].slice(0, 3), largo: `${DIAS_SEM[k]} (promedio de las últimas 8 semanas)`, a: x.na ? x.a / x.na : null, ta: x.na ? x.t / x.na : null, b: x.nb ? x.b / x.nb : null }));
+  const mejorSem = psem.reduce((m, x, k) => (x.a || 0) > (psem[m].a || 0) ? k : m, 0);
+  // Mes a mes: los últimos 13 meses contra el mismo mes del año anterior
+  const mm = new Map(r.meses.map(x => [x.mes, x]));
+  const pm = r.meses.slice(-13).map(x => { const [y, mo] = x.mes.split('-'); const ant = mm.get(`${+y - 1}-${mo}`); return { etq: nomMes(x.mes), largo: nomMes(x.mes, true) + (x.mes === u.slice(0, 7) ? ' (en curso)' : ''), a: x.venta, ta: x.tickets, b: ant?.venta ?? null, parcial: x.mes === u.slice(0, 7) }; });
+  // Récords (desde que hay datos en la app: últimos 400 días y 26 meses)
+  const propios = r.dias.filter(d => d.fecha >= r.desde && d.venta > 0);
+  const mejorDia = propios.reduce((m, d) => (!m || d.venta > m.venta ? d : m), null);
+  const mesesCerrados = r.meses.filter(x => x.venta && x.mes !== u.slice(0, 7));
+  const mejorMes = mesesCerrados.reduce((m, x) => (!m || x.venta > m.venta ? x : m), null);
+  const cerrados = d30.filter(x => !x.a || !x.a.venta).length;
+  const tpm = ticketProm(r.mes.actual), tpa = r.mes.anterior ? ticketProm(r.mes.anterior) : null;
+  const part = r.mes.total_region ? r.mes.actual.venta / r.mes.total_region : 0;
+  el.innerHTML = `<div class="encabezado"><div><a class="volver" href="#/inicio">${ICO.back}Todos los locales</a><h1>${esc(nombre)}</h1>
+      <p>${esc(reg().nombre)}${r.grupo ? ' · ' + esc(r.grupo.toLowerCase().replace(/s$/, '')) : ''} · último día cargado: <b>${esc(diaCorto(u))} ${esc(fechaLarga(u))}</b></p></div></div>
+    <div class="kpis">
+      ${kpi(`Mes en curso · ${esc(MESES_L[+u.slice(5, 7) - 1])}`, money(r.mes.actual.venta), `${variacion(r.mes.actual.venta, r.mes.anterior?.venta)} · ${num(r.mes.actual.tickets)} tickets`, { clase: 'pista' })}
+      ${kpi(`Último día · ${esc(fechaLarga(u))}`, money(r.ayer.actual.venta), `${variacion(r.ayer.actual.venta, r.ayer.anterior?.venta)} · ${num(r.ayer.actual.tickets)} tickets`)}
+      ${kpi(`Año ${u.slice(0, 4)}`, money(r.anio.actual.venta), variacion(r.anio.actual.venta, r.anio.anterior?.venta))}
+      ${kpi('Ticket promedio del mes', money(tpm, { dec: 2 }), tpa ? `${variacion(tpm, tpa)} · antes ${money(tpa, { dec: 2 })}` : 'sin comparable')}
+      ${kpi('Puesto en el mes', r.mes.puesto ? `${r.mes.puesto}º <small>de ${r.mes.de}</small>` : '—', `${(part * 100).toLocaleString('es-AR', { maximumFractionDigits: 1 })}% de la venta de ${esc(reg().nombre)} · en el año, ${r.anio.puesto || '—'}º`)}
+    </div>
+    <div class="panel" style="margin-bottom:16px"><div class="panel-titulo"><h2>Últimos 30 días</h2>
+        <span class="ayuda">${money(s30.a)} · ${variacion(s30.a, s30.b, { chico: true })} · ${num(s30.ta)} tickets${cerrados ? ` · ${cerrados} día${cerrados > 1 ? 's' : ''} sin venta` : ''}</span></div>
+      <div class="panel-pad">${grafico(p30, { etiquetaCada: 3 })}</div></div>
+    <div class="dos">
+      <div class="panel"><div class="panel-titulo"><h2>Por día de la semana</h2><span class="ayuda">Promedio de las últimas 8 semanas</span></div>
+        <div class="panel-pad">${grafico(psem)}<p class="nota-graf">El mejor día es el <b>${DIAS_SEM[mejorSem]}</b>${psem[mejorSem].a ? `: vende en promedio ${money(psem[mejorSem].a)}` : ''}.</p></div></div>
+      <div class="panel"><div class="panel-titulo"><h2>Mes a mes</h2><span class="ayuda">Últimos 13 meses</span></div><div class="panel-pad">${grafico(pm)}</div></div>
+    </div>
+    <div class="dos" style="margin-top:16px">
+      <div class="panel"><div class="panel-titulo"><h2>Día por día</h2><span class="ayuda">Últimos 14 días</span></div>
+        <div class="tabla-wrap"><table class="t-locales"><thead><tr><th>Fecha</th><th class="num">Venta</th><th class="num">vs. año anterior</th><th class="num col-tk">Tickets</th><th class="num col-tk">Ticket prom.</th></tr></thead>
+        <tbody>${d30.slice(-14).reverse().map(x => `<tr${x.a && x.a.venta ? '' : ' class="subt"'}><td><b>${esc(diaCorto(x.f))} ${esc(fmtFC(x.f))}</b></td><td class="num">${x.a && x.a.venta ? money(x.a.venta) : 'Sin venta'}</td>
+          <td class="num">${x.a && x.a.venta ? variacion(x.a.venta, x.b?.venta, { chico: true }) : ''}</td><td class="num col-tk">${x.a ? num(x.a.tickets) : '—'}</td><td class="num col-tk">${money(ticketProm(x.a), { dec: 2 })}</td></tr>`).join('')}</tbody></table></div></div>
+      <div class="panel"><div class="panel-titulo"><h2>Récords</h2><span class="ayuda">Desde que hay datos</span></div><div class="panel-pad recs">
+        ${mejorDia ? `<div><small>Mejor día</small><b>${money(mejorDia.venta)}</b><span>${esc(diaCorto(mejorDia.fecha))} ${esc(fechaLarga(mejorDia.fecha))} · ${num(mejorDia.tickets)} tickets</span></div>` : ''}
+        ${mejorMes ? `<div><small>Mejor mes</small><b>${money(mejorMes.venta)}</b><span>${esc(nomMes(mejorMes.mes, true))} · ${num(mejorMes.tickets)} tickets</span></div>` : ''}
+        <div><small>Ticket promedio del año</small><b>${money(ticketProm(r.anio.actual), { dec: 2 })}</b><span>${r.anio.anterior ? `antes ${money(ticketProm(r.anio.anterior), { dec: 2 })}` : 'sin comparable'}</span></div>
+        <div><small>Tickets en el año</small><b>${num(r.anio.actual.tickets)}</b><span>${r.anio.anterior ? variacion(r.anio.actual.tickets, r.anio.anterior.tickets, { chico: true }) : 'sin comparable'}</span></div>
+      </div></div>
+    </div>`;
+  conectarGrafico(el);
+}
+
+// ---------------------------------------------------------------------------
 //  COMPARAR PERÍODOS
 // ---------------------------------------------------------------------------
 function inicioSemanaF(s) { const d = new Date(s + 'T12:00:00Z'); const w = (d.getUTCDay() + 6) % 7; return sumarDiasF(s, -w); }
@@ -766,7 +839,7 @@ async function vistaMeses(el) {
     <div class="panel"><div class="panel-titulo"><h2>${{ venta: `Venta en ${reg().moneda === 'EUR' ? 'euros' : 'dólares'}`, var: 'Variación contra el mismo mes del año anterior', tickets: 'Tickets', ticket: `Ticket promedio en ${reg().moneda === 'EUR' ? 'euros' : 'dólares'}` }[modo]}</h2>
         <div class="seg seg-f" id="seg-mm" style="margin:0">${[['venta', 'Venta'], ['var', 'vs. año anterior'], ['tickets', 'Tickets'], ['ticket', 'Ticket prom.']].map(([k, x]) => `<button type="button" data-m="${k}" class="${modo === k ? 'on' : ''}">${x}</button>`).join('')}</div></div>
       <div class="tabla-wrap tabla-scroll tabla-mm"><table><thead><tr><th class="fija">Local</th>${r.meses.map(m => `<th class="num">${esc(nomMes(m.mes))}${m.parcial ? '*' : ''}</th>`).join('')}</tr></thead>
-        <tbody>${locs.map(l => `<tr data-local="${esc(l)}"><td class="fija"><b>${esc(l)}</b></td>${r.meses.map(m => `<td class="num">${val(m, l)}</td>`).join('')}</tr>`).join('')}</tbody>
+        <tbody>${locs.map(l => `<tr class="click" data-local="${esc(l)}" data-ir="${esc(l)}" title="Ver el detalle de ${esc(l)}"><td class="fija"><b>${esc(l)}</b></td>${r.meses.map(m => `<td class="num">${val(m, l)}</td>`).join('')}</tr>`).join('')}</tbody>
         <tfoot><tr class="tot"><td class="fija"><b>Total</b></td>${r.meses.map(m => `<td class="num">${val(m, null)}</td>`).join('')}</tr></tfoot></table></div>
       ${r.meses.some(m => m.parcial) ? '<p class="nota-tabla">* Mes en curso, hasta el último día cargado (en “vs. año anterior” se compara contra el mes entero del año anterior: mirá el Inicio o Comparar períodos para el mismo tramo).</p>' : ''}</div>`;
   $('#seg-mm').onclick = (e) => { const b = e.target.closest('[data-m]'); if (!b || b.dataset.m === S.mm) return; S.mm = b.dataset.m; redibujarYa(() => vistaMeses(el)); };

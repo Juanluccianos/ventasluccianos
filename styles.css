@@ -1013,3 +1013,19 @@ a.kpi:hover { transform: translateY(-1px); border-color: var(--line-strong); }
 }
 .seg-f { align-self: end; }
 .panel-titulo .seg button { padding: 5px 12px; font-size: 13px; }
+/* Ficha de un local */
+tr.click .ir-local svg.i { width: 13px; height: 13px; opacity: 0; color: var(--muted); vertical-align: -2px; transition: opacity .15s; }
+tr.click:hover .ir-local svg.i { opacity: 1; }
+.volver { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; color: var(--muted); text-decoration: none; margin-bottom: 6px; }
+.volver:hover { color: var(--text); }
+.volver svg.i { width: 15px; height: 15px; }
+.kpi .val small { font-size: 15px; font-weight: 700; color: var(--muted); }
+.kpi.pista .val small { color: #2f4a17; }
+.nota-graf { font-size: 12.5px; color: var(--muted); margin: 10px 0 0; }
+.recs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.recs > div { border: 1px solid var(--line); border-radius: var(--r-md); padding: 12px 14px; display: grid; gap: 3px; }
+.recs small { font-size: 11px; font-weight: 700; letter-spacing: .5px; text-transform: uppercase; color: var(--muted); }
+.recs b { font: 800 20px var(--display); letter-spacing: -.3px; font-variant-numeric: tabular-nums; }
+.recs span { font-size: 12.5px; color: var(--muted); }
+@media (max-width: 860px) { .recs { grid-template-columns: minmax(0, 1fr); } }
+
