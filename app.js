@@ -516,6 +516,21 @@ function precargar() {
   (window.requestIdleCallback || ((f) => setTimeout(f, 600)))(ir);
 }
 
+// Las fichas de los locales se traen de fondo, de a una, mientras se mira el Inicio: así al tocar un local abre al instante
+let precargaLocales = null;
+function precargarLocales(locs) {
+  const region = S.region, clave = region + '|' + (S.ultimo[region] || '');
+  if (precargaLocales === clave || !locs || !locs.length) return;
+  precargaLocales = clave;
+  const ir = async () => {
+    for (const l of locs) {
+      if (S.region !== region || !S.token) return;
+      await api(`/api/local?region=${region}&local=${encodeURIComponent(l.local)}`).catch(() => null);
+    }
+  };
+  (window.requestIdleCallback || ((f) => setTimeout(f, 800)))(ir);
+}
+
 // ---------------------------------------------------------------------------
 //  Piezas comunes
 // ---------------------------------------------------------------------------
@@ -622,6 +637,7 @@ async function vistaInicio(el) {
   const t = await api('/api/tablero?region=' + S.region);
   if (t.ultimo_dia) S.ultimo[S.region] = t.ultimo_dia;
   precargar();
+  precargarLocales(t.locales);
   const primerNombre = String(S.user.nombre || '').split(' ')[0];
   const hora = new Date().getHours();
   const saludo = hora < 13 ? 'Buen día' : hora < 20 ? 'Buenas tardes' : 'Buenas noches';
@@ -670,7 +686,11 @@ const DIAS_SEM = ['lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado
 const diaSemIdx = (f) => (new Date(f + 'T12:00:00Z').getUTCDay() + 6) % 7;
 async function vistaLocal(el, nombreCod) {
   const nombre = decodeURIComponent(nombreCod);
-  const r = await api(`/api/local?region=${S.region}&local=${encodeURIComponent(nombre)}`);
+  const ruta = `/api/local?region=${S.region}&local=${encodeURIComponent(nombre)}`;
+  // Si todavía no está guardada, se muestra el nombre del local en el acto (nunca la pantalla anterior congelada)
+  let guardada = false; try { guardada = !!localStorage.getItem(rapidaClave(ruta)); } catch { /* sin storage */ }
+  if (!guardada) el.innerHTML = `<div class="encabezado"><div><a class="volver" href="#/inicio">${ICO.back}Todos los locales</a><h1>${esc(nombre)}</h1><p>${esc(reg().nombre)}</p></div></div><div class="panel"><div class="vacio"><span class="cargando"></span></div></div>`;
+  const r = await api(ruta);
   const u = r.ultimo_dia;
   const por = new Map(r.dias.map(d => [d.fecha, d]));
   const venta = (f) => por.get(f)?.venta ?? null;
