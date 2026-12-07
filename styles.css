@@ -1029,3 +1029,10 @@ tr.click:hover .ir-local svg.i { opacity: 1; }
 .recs span { font-size: 12.5px; color: var(--muted); }
 @media (max-width: 860px) { .recs { grid-template-columns: minmax(0, 1fr); } }
 
+
+/* 1.1.2: los montos grandes de las tarjetas se achican solos según el ancho de la tarjeta (pantallas de notebook) */
+.kpi { container-type: inline-size; }
+.kpi .val { font-size: clamp(17px, 12cqi, 26px); white-space: nowrap; }
+/* La flechita del local no agranda la fila: va en la misma línea que el nombre */
+.ir-local { display: inline-flex; vertical-align: middle; line-height: 1; }
+.ir-local svg.i { display: inline-block; }
