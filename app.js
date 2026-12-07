@@ -396,7 +396,7 @@ function selectorRegion() {
   return `<div class="soc-sel" id="soc-sel"><button type="button" class="soc-btn" aria-haspopup="listbox" aria-expanded="false" title="Región que estás mirando">
       <span class="soc-ic">${ICO.globe}</span><span class="soc-nom">${esc(act.nombre)}</span><span class="soc-ch">${ICO.chev}</span></button>
     <div class="soc-pan" role="listbox" hidden><div class="soc-g">Regiones</div>${S.regiones.map(x => `<button type="button" class="soc-op ${x.id === S.region ? 'sel' : ''}" role="option" aria-selected="${x.id === S.region}" data-region="${esc(x.id)}">
-        <span class="soc-av">${ICO.globe}</span><span class="soc-t">${esc(x.nombre)}<small>${x.moneda === 'EUR' ? 'Euros' : 'Dólares'}</small></span><span class="soc-ok">${ICO.check}</span></button>`).join('')}
+        <span class="soc-av">${ICO.globe}</span><span class="soc-t">${esc(x.nombre)}<small>${x.moneda === 'EUR' ? '€' : 'US$'}</small></span><span class="soc-ok">${ICO.check}</span></button>`).join('')}
       ${S.regiones.length < 2 ? '<p class="soc-nota">Ves solo esta región. Las regiones salen de las sociedades que tenés asignadas en el portal.</p>' : ''}</div></div>`;
 }
 function elegirRegion(id) {
