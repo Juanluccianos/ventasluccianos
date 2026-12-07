@@ -65,7 +65,9 @@ let redibujoPendiente = null;
 function ocupadoParaRedibujar() {
   const a = document.activeElement;
   if (a && a.matches && a.matches('input, textarea, select, [contenteditable="true"]')) return true;
-  return !!document.querySelector('dialog[open], .modal-bg:not(.hidden), .modal.abierto, .hoja.abierta, .overlay.abierto, [aria-modal="true"]:not([hidden])');
+  // Solo cuenta una ventana que se esté viendo de verdad (la caja de la ventana existe siempre, adentro de un contenedor oculto)
+  return [...document.querySelectorAll('dialog[open], .modal-bg:not(.hidden), .modal.abierto, .hoja.abierta, .overlay.abierto, [aria-modal="true"]')]
+    .some(e => !e.closest('[hidden]') && e.getClientRects().length > 0);
 }
 function redibujoSuave(dibujar) {
   clearTimeout(redibujoPendiente);
@@ -649,8 +651,10 @@ async function vistaInicio(el) {
     </div>
     ${pieEnvio(t.envio)}`;
   conectarGrafico(el);
-  $('#seg-vi').onclick = (e) => { const b = e.target.closest('[data-v]'); if (!b) return; S.vi = b.dataset.v; redibujoSuave(() => vistaInicio(el)); };
+  $('#seg-vi').onclick = (e) => { const b = e.target.closest('[data-v]'); if (!b || b.dataset.v === S.vi) return; S.vi = b.dataset.v; redibujarYa(() => vistaInicio(el)); };
 }
+// Un cambio que hace la persona (tocar un filtro) se dibuja en el acto, sin esperar, en el mismo lugar del scroll
+async function redibujarYa(dibujar) { const y = window.scrollY; await dibujar(); filtrarLocales(); window.scrollTo(0, y); }
 const pieEnvio = (e) => e ? `<p class="pie-envio">Datos recibidos del reporte diario el ${esc(fmtFH(e.at))}</p>` : '';
 
 // ---------------------------------------------------------------------------
@@ -765,7 +769,7 @@ async function vistaMeses(el) {
         <tbody>${locs.map(l => `<tr data-local="${esc(l)}"><td class="fija"><b>${esc(l)}</b></td>${r.meses.map(m => `<td class="num">${val(m, l)}</td>`).join('')}</tr>`).join('')}</tbody>
         <tfoot><tr class="tot"><td class="fija"><b>Total</b></td>${r.meses.map(m => `<td class="num">${val(m, null)}</td>`).join('')}</tr></tfoot></table></div>
       ${r.meses.some(m => m.parcial) ? '<p class="nota-tabla">* Mes en curso, hasta el último día cargado (en “vs. año anterior” se compara contra el mes entero del año anterior: mirá el Inicio o Comparar períodos para el mismo tramo).</p>' : ''}</div>`;
-  $('#seg-mm').onclick = (e) => { const b = e.target.closest('[data-m]'); if (!b) return; S.mm = b.dataset.m; redibujoSuave(() => vistaMeses(el)); };
+  $('#seg-mm').onclick = (e) => { const b = e.target.closest('[data-m]'); if (!b || b.dataset.m === S.mm) return; S.mm = b.dataset.m; redibujarYa(() => vistaMeses(el)); };
   $('#b-csv').onclick = () => exportarMeses(r, locs);
   const tw = $('.tabla-mm', el); if (tw) tw.scrollLeft = tw.scrollWidth;
 }
