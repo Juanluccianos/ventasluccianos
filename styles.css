@@ -1051,3 +1051,33 @@ tr.click:hover .ir-local svg.i { opacity: 1; }
   td.mono, td .mono { white-space: normal; overflow-wrap: anywhere; }
   td .badge { white-space: normal; }
 }
+
+/* ==== Celular (2026-12-09, igual en todas las apps): sin zoom con doble toque, sin zoom al tocar un campo,
+   sin scroll de costado, y las tablas se ven como tarjetas (cada fila una tarjeta, cada columna un renglón
+   "Nombre de la columna ........ valor"). Una tabla que no tiene que pasar a tarjetas lleva class="no-tarjeta". ==== */
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+html, body { touch-action: manipulation; }
+@media (max-width: 700px) {
+  html, body { overflow-x: clip; max-width: 100%; }
+  input:not([type=checkbox]):not([type=radio]):not([type=range]), select, textarea { font-size: 16px !important; }
+  img, video, canvas, iframe { max-width: 100%; }
+  select, textarea, input:not([type=checkbox]):not([type=radio]) { max-width: 100%; min-width: 0; }
+  .tabs { flex-wrap: wrap; overflow-x: visible !important; row-gap: 2px; }
+  pre, code { white-space: pre-wrap; word-break: break-word; }
+  .tabla-wrap, .tabla-wrap.tabla-scroll, :has(> table.tcelu):not(dialog):not(.modal-box):not(.modal):not(.sheet):not([role=dialog]):not([aria-modal]) { overflow: visible !important; max-height: none !important; }
+  table.tcelu, table.tcelu > tbody, table.tcelu > tfoot, table.tcelu > tbody > tr, table.tcelu > tfoot > tr { display: block; width: 100% !important; min-width: 0 !important; }
+  table.tcelu > thead { display: none; }
+  table.tcelu > tbody > tr, table.tcelu > tfoot > tr { padding: 10px 14px; border-bottom: 1px solid var(--line, rgba(128,128,128,.25)); }
+  table.tcelu > tbody > tr > td, table.tcelu > tfoot > tr > td { display: flex; justify-content: space-between; align-items: baseline; gap: 12px;
+    width: auto !important; max-width: none !important; min-width: 0 !important; padding: 3px 0 !important; border: 0 !important;
+    text-align: right !important; white-space: normal !important; overflow-wrap: anywhere; position: static !important; }
+  table.tcelu > tbody > tr > td::before, table.tcelu > tfoot > tr > td::before { content: attr(data-l); flex: 0 0 auto; max-width: 48%; text-align: left;
+    font: 600 12px/1.35 var(--sans, system-ui, sans-serif); letter-spacing: 0; text-transform: none; opacity: .6; white-space: normal; }
+  table.tcelu > tbody > tr > td:first-child, table.tcelu > tbody > tr > td[colspan], table.tcelu > tbody > tr > td.tc-solo { display: block; text-align: left !important; padding-bottom: 6px !important; }
+  table.tcelu > tbody > tr > td:first-child::before, table.tcelu > tbody > tr > td[colspan]::before, table.tcelu > tbody > tr > td[data-l=""]::before, table.tcelu > tfoot > tr > td[data-l=""]::before { content: none; }
+  table.tcelu > tbody > tr > td[data-l=""] { display: block; text-align: left !important; }
+  table.tcelu > tbody > tr > td:empty { display: none; }
+  table.tcelu > tbody > tr > td, table.tcelu > tfoot > tr > td { flex-wrap: wrap; row-gap: 2px; }
+  table.tcelu > tbody > tr > td > div, table.tcelu > tbody > tr > td > small, table.tcelu > tbody > tr > td > p { flex: 1 1 100%; }
+  table.tcelu > tbody > tr > td > * { min-width: 0; }
+}

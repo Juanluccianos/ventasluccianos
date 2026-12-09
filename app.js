@@ -1177,3 +1177,34 @@ if ('serviceWorker' in navigator) window.addEventListener('load', () => navigato
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') revisar(); });
 })();
 
+/* ==== Celular (2026-12-09, igual en todas las apps): en el celu cada tabla pasa a tarjetas. Esto le pone a cada
+   celda el nombre de su columna (data-l) para que se lea "Columna ... valor". En la compu no cambia nada. ==== */
+(function () {
+  const celu = window.matchMedia('(max-width: 700px)');
+  function etiquetar() {
+    if (!celu.matches) return;
+    document.querySelectorAll('table:not(.no-tarjeta):not(.tcelu)').forEach(t => {
+      if (t.closest('.no-tarjeta, svg')) return;
+      if (!t.tBodies.length || !t.offsetWidth) return;
+      // Solo las que no entran: una tabla angosta que ya cabe en el celu queda como tabla
+      const caja = t.parentElement;
+      if (t.offsetWidth <= Math.min(caja ? caja.clientWidth : innerWidth, document.documentElement.clientWidth) + 2) return;
+      t.classList.add('tcelu');
+    });
+    document.querySelectorAll('table.tcelu').forEach(t => {
+      const cab = t.tHead && t.tHead.rows.length ? t.tHead.rows[t.tHead.rows.length - 1] : null;
+      if (!cab) { t.querySelectorAll('td:not([data-l])').forEach(td => td.setAttribute('data-l', '')); return; }   // sin encabezado: cada celda en su renglón, sin nombre
+      const nombres = [];
+      for (const th of cab.cells) { const n = (th.textContent || '').replace(/[↑↓↕▲▼]/g, '').trim(); for (let i = 0; i < (th.colSpan || 1); i++) nombres.push(n); }
+      for (const tb of [...t.tBodies, ...(t.tFoot ? [t.tFoot] : [])]) for (const tr of tb.rows) {
+        let i = 0;
+        for (const td of tr.cells) { if (!td.hasAttribute('data-l')) td.setAttribute('data-l', td.colSpan > 1 ? '' : (nombres[i] || '')); i += td.colSpan || 1; }
+      }
+    });
+  }
+  let pend = 0;
+  const mo = new MutationObserver(() => { if (!pend) pend = requestAnimationFrame(() => { pend = 0; etiquetar(); }); });
+  const arrancar = () => { etiquetar(); mo.observe(document.body, { childList: true, subtree: true }); };
+  if (document.body) arrancar(); else document.addEventListener('DOMContentLoaded', arrancar);
+  celu.addEventListener?.('change', etiquetar);
+})();
