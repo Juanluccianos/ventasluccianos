@@ -470,7 +470,7 @@ const sinTilde = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/
 function vistaSinRegion() {
   S.marco = null;
   $('#app').innerHTML = `<div class="vacio" style="padding-top:18vh"><span class="grande">No tenés regiones asignadas</span>
-    Las ventas se ven por región (Estados Unidos o Europa) según las sociedades que tenés en el portal.<br>Pedile a un administrador que te las asigne.
+    Las ventas se ven por región (Estados Unidos o Europa) según las sociedades que tenés en el portal.<br>Solicitá a un administrador que te las asigne.
     <p><a class="btn btn-negro" href="${PORTAL}" style="text-decoration:none">Ir al portal</a></p></div>`;
 }
 
@@ -773,7 +773,7 @@ const urlPeriodo = (P) => `/api/periodo?region=${S.region}&desde=${P.desde}&hast
 async function vistaPeriodo(el) {
   if (!S.fp || S.fp.region !== S.region) S.fp = { ...filtrosPeriodo(), region: S.region };
   const P = S.fp;
-  el.innerHTML = `<div class="encabezado"><div><h1>Comparar períodos</h1><p>Elegí un rango y se compara solo contra las mismas fechas del año anterior.</p></div>
+  el.innerHTML = `<div class="encabezado"><div><h1>Comparar períodos</h1><p>Elegí un rango y se compara automáticamente contra las mismas fechas del año anterior.</p></div>
       <div class="acciones"><button class="btn" id="b-csv">${ICO.download}Bajar a Excel</button></div></div>
     <div class="panel" style="margin-bottom:16px"><div class="filtros">
       <div class="seg seg-f" id="presets" style="margin:0">${PRESETS.map(([v, x]) => `<button type="button" data-p="${v}" class="${P.preset === v ? 'on' : ''}">${x}</button>`).join('')}</div>
