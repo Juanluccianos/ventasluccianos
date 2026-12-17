@@ -1115,38 +1115,41 @@ if ('serviceWorker' in navigator) window.addEventListener('load', () => navigato
 })();
 
 /* ---- Aviso de versión nueva (igual en todas las herramientas): si mientras la app está abierta se publica una
-   versión nueva, aparece abajo "Hay una versión nueva" con el botón Actualizar. Se revisa cada 5 minutos y al volver a la pestaña. ---- */
+   versión nueva, aparece abajo "Hay una versión nueva" con el botón Actualizar. Se revisa cada 3 minutos y al volver a la pestaña (pidiendo index.html con una marca, para saltear la copia guardada de GitHub Pages). ---- */
 (function avisoVersionNueva() {
   const APP = 'Ventas', MODO = 'v', BUILD = '';   // BUILD = nombre de la versión de esta copia (el mismo que CACHE en sw.js)
   let mostrado = false, base = null;
+  // 2026-12-17: se saca la marca "act" de la dirección después de actualizar (queda prolija)
+  try { const u = new URL(location.href); if (u.searchParams.has('act')) { u.searchParams.delete('act'); history.replaceState(history.state, '', u.pathname + u.search + u.hash); } } catch (e) { /* nada */ }
   async function hayNueva() {
     if (MODO === 'v') {
       const s = document.querySelector('script[src*="app.js"]');
       const actual = s && (s.getAttribute('src').match(/[?&]v=([^&]+)/) || [])[1];
       if (!actual) return false;
-      const html = await (await fetch('index.html', { cache: 'no-store' })).text();
+      const html = await (await fetch('index.html?_v=' + Date.now(), { cache: 'no-store' })).text();
       const nueva = (html.match(/app\.js\?v=([^"'&]+)/) || [])[1];
       return !!nueva && nueva !== actual;
     }
     if (MODO === 'sw') {
-      const txt = await (await fetch('sw.js', { cache: 'no-store' })).text();
+      const txt = await (await fetch('sw.js?_v=' + Date.now(), { cache: 'no-store' })).text();
       const nombre = (txt.match(/CACHE\s*=\s*["']([^"']+)["']/) || [])[1];
       // si ya se intentó actualizar a esa versión en esta pestaña, no se insiste (evita avisos repetidos)
       let ya = null; try { ya = sessionStorage.getItem('herr_v_intento'); } catch (e) { /* sin storage */ }
       return !!nombre && nombre !== BUILD && nombre !== ya;
     }
-    const html = await (await fetch(location.pathname, { cache: 'no-store' })).text();
+    const html = await (await fetch(location.pathname + '?_v=' + Date.now(), { cache: 'no-store' })).text();
     if (base === null) { base = html; return false; }
     return html !== base;
   }
   async function actualizar(b) {
     b.disabled = true; b.textContent = 'Actualizando…';
-    if (MODO === 'sw') { try { const t = await (await fetch('sw.js', { cache: 'no-store' })).text(); sessionStorage.setItem('herr_v_intento', (t.match(/CACHE\s*=\s*["']([^"']+)["']/) || [])[1] || ''); } catch (e) { /* nada */ } }
+    if (MODO === 'sw') { try { const t = await (await fetch('sw.js?_v=' + Date.now(), { cache: 'no-store' })).text(); sessionStorage.setItem('herr_v_intento', (t.match(/CACHE\s*=\s*["']([^"']+)["']/) || [])[1] || ''); } catch (e) { /* nada */ } }
     try {
       if (navigator.serviceWorker) for (const r of await navigator.serviceWorker.getRegistrations()) await r.unregister();
       if ('caches' in window) for (const k of await caches.keys()) await caches.delete(k);
     } catch (e) { /* igual se recarga */ }
-    location.reload();
+    // 2026-12-17: se recarga con una marca en la dirección para que GitHub Pages no devuelva la copia vieja que guarda hasta 10 min
+    try { const u = new URL(location.href); u.searchParams.set('act', Date.now()); location.replace(u.toString()); } catch (e) { location.reload(); }
   }
   function mostrar() {
     if (mostrado) return; mostrado = true;
@@ -1173,7 +1176,7 @@ if ('serviceWorker' in navigator) window.addEventListener('load', () => navigato
   }, true);
   const revisar = () => { if (!mostrado && navigator.onLine !== false) hayNueva().then(n => { if (n) mostrar(); }).catch(() => null); };
   setTimeout(revisar, 4000);
-  setInterval(revisar, 5 * 60e3);
+  setInterval(revisar, 3 * 60e3);
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') revisar(); });
 })();
 
