@@ -1021,7 +1021,7 @@ function pintarInstalar(el) {
 }
 async function vistaMiCuenta(el) {
   const u = S.user || {};
-  el.innerHTML = `<div class="encabezado"><div><h1>Mi cuenta</h1><p>${esc(u.email || '')} · ${esc(nombreRol())}</p></div></div>
+  el.innerHTML = `<div class="encabezado"><div><h1>Mi cuenta</h1><p>${u.nombre && !String(u.nombre).includes('@') ? esc(u.nombre) + ' · ' : ''}${esc(u.email || '')} · ${esc(nombreRol())}</p></div></div>
     <div class="panel panel-pad" style="max-width:560px;margin-bottom:16px"><h2 style="margin-bottom:8px">Instalar en el celular</h2><div data-instalar></div></div>
     <div class="panel panel-pad" style="max-width:560px"><h2 style="margin-bottom:12px">Usuario y contraseña</h2>
       <p class="muted">Usás el mismo usuario en todas las herramientas de Lucciano's. La contraseña y los permisos se manejan desde el portal.</p>
