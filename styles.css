@@ -1107,3 +1107,27 @@ html, body { touch-action: manipulation; }
 @media (max-width: 1400px) { .dos-ancho { grid-template-columns: minmax(0, 1fr); } }
 @media (min-width: 701px) and (max-width: 1300px) { .t-sh .col-opc { display: none; } }
 @media (min-width: 701px) and (max-width: 1100px) { .t-sh .corta { max-width: 100px; } }
+
+/* ---------- 1.2.2: tablas largas (muchos locales) y encabezados ----------
+   Con más de 15 locales la tabla va en su recuadro, con encabezado fijo adentro, buscador propio y columnas ordenables.
+   Arreglo: en las tablas de Shares el recuadro tenía su propio desplazamiento y el encabezado se corría hacia abajo. */
+.tabla-wrap:has(> .t-sh):not(.tabla-larga):not(.tabla-mm) > table > thead th { position: static !important; box-shadow: none; }
+.tabla-wrap.tabla-larga { max-height: min(620px, 70vh); overflow: auto !important; overscroll-behavior: contain; }
+.tabla-wrap.tabla-larga > table > thead th { position: sticky !important; top: 0 !important; z-index: 3; box-shadow: inset 0 -1px 0 var(--line); }
+.tabla-wrap.tabla-larga > table > tfoot td { position: sticky; bottom: 0; z-index: 2; }
+.tabla-wrap.tabla-larga.tabla-mm > table > thead th.fija { z-index: 4; }
+.tl-barra { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 10px 16px; border-bottom: 1px solid var(--line); }
+.tl-buscar { display: flex; align-items: center; gap: 8px; flex: 1 1 220px; max-width: 360px; min-width: 0; height: 36px; padding: 0 11px; border: 1px solid var(--input); border-radius: var(--r-sm); background: var(--surface); color: var(--muted); }
+.tl-buscar input { border: 0; outline: 0; background: transparent; flex: 1; min-width: 0; font: inherit; font-size: 14px; color: var(--text); padding: 0; height: 100%; }
+.tl-buscar:focus-within { border-color: var(--accent); }
+.tl-n { font-size: 13px; font-weight: 600; color: var(--text); white-space: nowrap; }
+.tl-ayuda { font-size: 12.5px; color: var(--muted); margin-left: auto; white-space: nowrap; }
+@media (max-width: 700px) { .tl-ayuda { display: none; } .tl-buscar { max-width: none; } }
+
+/* Textos de encabezado y descripciones a todo el ancho (sin cortarse a media pantalla) */
+.encabezado p, .bienv p, .hero p, .cfg-row .d, .titular, .aviso-puesto { max-width: none; }
+.t-ext { table-layout: fixed; width: 100%; }
+.t-ext td:first-child b { display: block; max-width: 100% !important; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.t-ext td, .t-ext th { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.t-ext col:nth-child(2) { width: 31%; } .t-ext col:nth-child(3) { width: 29%; }
+@media (max-width: 700px) { .t-ext col:nth-child(2) { width: 0; } .t-ext col:nth-child(3) { width: 42%; } .t-ext th:nth-child(2), .t-ext td:nth-child(2) { display: none; } }

@@ -478,8 +478,64 @@ async function router() {
 // El buscador de arriba filtra los locales de las tablas de la pantalla, mientras escribís
 function filtrarLocales() {
   const q = sinTilde(S.q);
-  $$('#vista [data-local]').forEach(tr => { tr.hidden = !!q && !sinTilde(tr.dataset.local).includes(q); });
+  $$('#vista [data-local]').forEach(tr => {
+    const ql = sinTilde(tr.closest('.tabla-wrap')?.dataset.q || '');   // buscador propio de la tabla (tablas largas)
+    const n = sinTilde(tr.dataset.local);
+    tr.hidden = (!!q && !n.includes(q)) || (!!ql && !n.includes(ql));
+  });
+  $$('#vista .tabla-larga').forEach(w => { const c = w.previousElementSibling?.querySelector('.tl-n'); if (c) c.textContent = cuentaTabla(w); });
 }
+// ---- 1.2.2 (app): tablas con muchos locales (Argentina tiene más de cien) ----
+// Una tabla con más de 15 locales queda en un recuadro con su propio desplazamiento, el encabezado fijo arriba,
+// un buscador propio y los títulos de columna para ordenar. Se aplica solo, a cualquier tabla de locales de la app.
+const TL_MIN = 16;
+const cuentaTabla = (w) => { const t = $$('tbody tr[data-local]', w), v = t.filter(x => !x.hidden).length; return v === t.length ? `${num(t.length)} locales` : `${num(v)} de ${num(t.length)} locales`; };
+const valorCelda = (td) => {
+  const t = (td?.textContent || '').trim();
+  if (!t || /^(—|-|sin comparable|nuevo)/i.test(t)) return null;
+  const m = t.replace(/\s/g, '').match(/-?[\d.]+(,\d+)?/);
+  if (!m || !/\d/.test(m[0])) return t.toLowerCase();
+  return Math.abs(Number(m[0].replace(/\./g, '').replace(',', '.'))) * (/^[−–-]/.test(t.replace(/\s/g, '').replace(/^[^\d−–-]*/, '')) ? -1 : 1);
+};
+function prepararTablasLargas(raiz) {
+  for (const w of $$('.tabla-wrap', raiz)) {
+    if (w.dataset.tl) continue;
+    const filas = $$(':scope > table > tbody > tr[data-local]', w);
+    if (filas.length < TL_MIN) continue;
+    w.dataset.tl = '1'; w.classList.add('tabla-larga');
+    w.insertAdjacentHTML('beforebegin', `<div class="tl-barra"><label class="tl-buscar">${ICO.search}<input type="search" placeholder="Buscar local en esta tabla" aria-label="Buscar local en esta tabla"></label><span class="tl-n">${cuentaTabla(w)}</span><span class="tl-ayuda">Tocá un título para ordenar</span></div>`);
+    const inp = w.previousElementSibling.querySelector('input');
+    inp.oninput = () => { w.dataset.q = inp.value.trim(); filtrarLocales(); };
+    const ths = $$(':scope > table > thead th', w);
+    ths.forEach((th, i) => {
+      th.classList.add('ordenable'); th.tabIndex = 0;
+      const ordenar = () => {
+        const asc = th.dataset.dir === 'desc';   // primera vez: de mayor a menor (en Local, de la A a la Z)
+        const esTexto = i === 0;
+        ths.forEach(x => { delete x.dataset.dir; x.removeAttribute('aria-sort'); });
+        const dir = esTexto ? (th.dataset.ordPrev === 'asc' ? 'desc' : 'asc') : (asc ? 'asc' : 'desc');
+        th.dataset.dir = dir; th.dataset.ordPrev = dir; th.setAttribute('aria-sort', dir === 'asc' ? 'ascending' : 'descending');
+        const tb = w.querySelector(':scope > table > tbody');
+        // Si la tabla tiene subtotales (propios / franquicias), se ordena dentro de cada grupo
+        const tramos = []; let actual = [];
+        for (const tr of [...tb.children]) { if (tr.dataset.local) actual.push(tr); else { tramos.push([actual, tr]); actual = []; } }
+        tramos.push([actual, null]);
+        const cmp = (x, y) => {
+          const a = esTexto ? (x.children[i]?.textContent || '').trim().toLowerCase() : valorCelda(x.children[i]), b = esTexto ? (y.children[i]?.textContent || '').trim().toLowerCase() : valorCelda(y.children[i]);
+          if (a == null && b == null) return 0; if (a == null) return 1; if (b == null) return -1;
+          const r = typeof a === 'number' && typeof b === 'number' ? a - b : String(a).localeCompare(String(b), 'es');
+          return dir === 'asc' ? r : -r;
+        };
+        const frag = document.createDocumentFragment();
+        for (const [ls, cierre] of tramos) { ls.sort(cmp).forEach(tr => frag.appendChild(tr)); if (cierre) frag.appendChild(cierre); }
+        tb.appendChild(frag);
+      };
+      th.onclick = ordenar; th.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); ordenar(); } };
+    });
+  }
+}
+let tlPend = false;
+new MutationObserver(() => { if (tlPend) return; tlPend = true; queueMicrotask(() => { tlPend = false; const v = document.getElementById('vista'); if (v) prepararTablasLargas(v); }); }).observe(document.documentElement, { childList: true, subtree: true });
 // Tocar un local en cualquier tabla abre su ficha
 document.addEventListener('click', (e) => {
   const tr = e.target.closest && e.target.closest('#vista tr[data-ir]');
@@ -683,6 +739,7 @@ async function vistaInicio(el) {
       ${kpi('Ticket promedio del mes', money(tpM, { dec: 2 }), tpMa ? `${variacion(tpMc, tpMa)} · antes ${money(tpMa, { dec: 2 })}` : 'sin comparable')}
       ${kpi('Últimos 12 meses', money(t.doce.actual.venta), `${variacion(comp(t.doce.actual).venta, t.doce.anterior.venta, { completo: t.doce.anterior.completo })} · ${esc(nomMes(t.doce.desde))} a ${esc(nomMes(t.doce.hasta))}`)}
     </div>
+    ${extremos(t.locales, fuente, { ayer: 'el último día', mes: 'en el mes', anio: 'en el año' }[vista])}
     <div class="panel" style="margin-bottom:16px"><div class="panel-titulo"><h2>Por local · ${esc(titulos[vista])}</h2>
         <div class="seg seg-f" id="seg-vi" style="margin:0">${[['ayer', 'Último día'], ['mes', 'Mes'], ['anio', 'Año']].map(([k, x]) => `<button type="button" data-v="${k}" class="${vista === k ? 'on' : ''}">${x}</button>`).join('')}</div></div>
       ${tablaLocales(t.locales, fuente.por_local.actual, fuente.por_local.anterior, { completo: fuente.anterior.completo })}
@@ -694,6 +751,18 @@ async function vistaInicio(el) {
     ${pieEnvio(t.envio)}`;
   conectarGrafico(el);
   $('#seg-vi').onclick = (e) => { const b = e.target.closest('[data-v]'); if (!b || b.dataset.v === S.vi) return; S.vi = b.dataset.v; redibujarYa(() => vistaInicio(el)); };
+}
+// Con muchos locales (Argentina), arriba de la tabla completa: los cinco que más crecen y los cinco que más caen
+function extremos(locs, fuente, titulo) {
+  if ((locs || []).length <= 20) return '';
+  const act = fuente.por_local.actual || {}, ant = fuente.por_local.anterior || {};
+  const lista = locs.map(l => ({ l: l.local, a: act[l.local]?.venta || 0, b: ant[l.local]?.venta || 0 })).filter(x => x.a > 0 && x.b > 0).map(x => ({ ...x, v: (x.a - x.b) / x.b }));
+  if (lista.length < 10) return '';
+  lista.sort((x, y) => y.v - x.v);
+  const tabla = (xs) => `<div class="tabla-wrap"><table class="t-locales t-sh t-ext"><colgroup><col><col><col></colgroup><thead><tr><th>Local</th><th class="num">Venta</th><th class="num">vs. año ant.</th></tr></thead><tbody>${xs.map(x => `<tr class="click" data-local="${esc(x.l)}" data-ir="${esc(x.l)}"><td><b>${esc(x.l)}</b></td><td class="num">${money(x.a)}</td><td class="num">${variacion(x.a, x.b, { completo: fuente.anterior.completo, chico: true })}</td></tr>`).join('')}</tbody></table></div>`;
+  return `<div class="dos" style="margin-bottom:16px">
+    <div class="panel"><div class="panel-titulo"><h2>Los que más crecen ${esc(titulo)}</h2></div>${tabla(lista.slice(0, 5))}</div>
+    <div class="panel"><div class="panel-titulo"><h2>Los que más caen ${esc(titulo)}</h2></div>${tabla(lista.slice(-5).reverse())}</div></div>`;
 }
 // Un cambio que hace la persona (tocar un filtro) se dibuja en el acto, sin esperar, en el mismo lugar del scroll
 async function redibujarYa(dibujar) { const y = window.scrollY; await dibujar(); filtrarLocales(); window.scrollTo(0, y); }
@@ -1141,12 +1210,18 @@ async function saludShares() {
   const u = s.ultima || {};
   const pend = (s.pendientes || []).reduce((a, x) => a + x.n, 0);
   const NOM_T = { cajas: 'cajas', z: 'informes Z', cf: 'caja fuerte', ing: 'ingresos', gas: 'gastos' };
+  const NOM_P = { AR: 'Argentina', ESP: 'España', ITA: 'Italia', U: 'Uruguay', CL: 'Chile', PY: 'Paraguay' };
+  const paises = (s.paises || []).sort((a, b) => Object.keys(NOM_P).indexOf(a.pais) - Object.keys(NOM_P).indexOf(b.pais));
+  const tablaPaises = paises.length ? `<div class="cfg-tw" style="margin-top:8px"><table class="cfg-tb"><thead><tr><th>País</th><th class="n">Locales</th><th>Ventas por día</th><th>Detalle de caja</th><th>Historial</th></tr></thead><tbody>${paises.map(p => `<tr>
+      <td><b>${cfgEsc(NOM_P[p.pais] || p.pais)}</b></td><td class="n">${num(p.locales)}</td>
+      <td>${p.ventas_desde ? `${fmtF(p.ventas_desde)} al ${fmtF(p.ventas_hasta)}` : '—'}</td>
+      <td>${p.detalle_desde ? `desde ${fmtF(p.detalle_desde)}` : '—'}</td>
+      <td>${p.pendientes ? `<span class="cfg-b no">Faltan ${num(p.pendientes)}</span>` : '<span class="cfg-b ok">Completo</span>'}</td></tr>`).join('')}</tbody></table></div>` : 'Todavía nada.';
   return { titulo: 'Shares (Europa, Argentina, Uruguay, Chile y Paraguay)', filas: [
-    { ok: s.configurado, txtNo: 'Falta', t: s.configurado ? 'Conexión con Shares (a través de Facturas)' : 'Falta el enlace con Facturas', det: s.configurado ? 'Se actualiza sola cada 10 minutos: de día lo de los últimos días; de noche, el historial.' : 'En Cloudflare: ventas-api → Settings → Bindings → Add → Service binding, nombre FACTURAS, Worker facturas-api.' },
-    { ok: !u.error && !u.frenado, txtNo: u.error ? 'Error' : 'Frenada', t: u.at ? `Última actualización: ${cfgEsc(fmtFH(u.at))}` : 'Todavía no corrió', det: u.error ? cfgEsc(u.error) : u.at ? `${num(u.hechas || 0)} consulta${u.hechas === 1 ? '' : 's'} a Shares${u.errores ? ` · ${num(u.errores)} con error` : ''}${u.frenado ? ' · Shares pidió esperar: sigue en la próxima' : ''}.` : '' },
-    { ok: pend === 0, txtNo: 'En curso', t: pend ? `Faltan traer ${num(pend)} bloque${pend === 1 ? '' : 's'}` : 'Todo al día', det: pend ? cfgEsc((s.pendientes || []).map(x => `${x.pais} ${NOM_T[x.tipo] || x.tipo}: ${x.n}`).join(' · ')) + '. El historial se completa de noche.' : '' },
-    { ok: !(s.errores || []).length, txtNo: 'Revisar', t: (s.errores || []).length ? `${s.errores.length} consulta${s.errores.length === 1 ? '' : 's'} que Shares no pudo responder` : 'Sin errores de Shares', det: (s.errores || []).slice(0, 6).map(e => cfgEsc(`${e.nombre_app || e.local_id} (${e.pais}) · ${NOM_T[e.tipo] || e.tipo} ${fmtF(e.desde)} a ${fmtF(e.hasta)}: ${e.error}`)).join('<br>') },
-    { ok: (s.historia || []).length > 0, txtNo: 'Vacía', t: 'Historial guardado', det: (s.historia || []).map(h => cfgEsc(`${h.pais}: desde ${fmtF(h.desde)} hasta ${fmtF(h.hasta)}`)).join(' · ') || 'Todavía nada.' },
+    { ok: s.configurado, txtNo: 'Falta', t: s.configurado ? 'Conexión con Shares (a través de Facturas)' : 'Falta el enlace con Facturas', det: s.configurado ? 'Se actualiza sola: de día, lo de los últimos días; de noche, el historial hacia atrás.' : 'En Cloudflare: ventas-api → Settings → Bindings → Add → Service binding, nombre FACTURAS, Worker facturas-api.' },
+    { ok: !u.error && !u.frenado, txtNo: u.error ? 'Error' : 'Frenada', t: u.at ? `Última actualización: ${cfgEsc(fmtFH(u.at))}` : 'Todavía no corrió', det: u.error ? cfgEsc(u.error) : u.at ? (u.plan ? 'Preparó la lista de consultas del día.' : `${num(u.hechas || 0)} consulta${u.hechas === 1 ? '' : 's'} a Shares${u.errores ? ` · ${num(u.errores)} con error` : ''}${u.frenado ? ' · Shares pidió esperar: sigue en la próxima' : ''}.`) : '' },
+    { ok: !(s.errores || []).length, txtNo: 'Revisar', t: (s.errores || []).length ? `${s.errores.length} consulta${s.errores.length === 1 ? '' : 's'} que Shares no pudo responder` : 'Sin errores de Shares', det: (s.errores || []).slice(0, 6).map(e => cfgEsc(`${e.nombre_app || e.local_id} (${NOM_P[e.pais] || e.pais}) · ${NOM_T[e.tipo] || e.tipo} ${fmtF(e.desde)} a ${fmtF(e.hasta)}: ${e.error}`)).join('<br>') },
+    { ok: pend === 0, txtNo: 'En curso', t: pend ? `Historial guardado · faltan ${num(pend)} consultas` : 'Historial guardado completo', det: (pend ? 'Se completa solo, sobre todo de noche. ' : '') + tablaPaises },
   ] };
 }
 
