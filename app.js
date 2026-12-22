@@ -197,6 +197,8 @@ function confirmar(texto, { boton = 'Sí, seguir', peligro = false } = {}) {
 // ---------------------------------------------------------------------------
 const svgI = (p) => `<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p}</svg>`;
 const ICO = {
+  info: svgI('<circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 8h.01"/>'),
+  analisis: svgI('<path d="M3 3v18h18"/><path d="m7 14 4-4 3 3 5-6"/>'),
   helado: svgI('<path d="M7 10a5 5 0 0 1 10 0"/><path d="M6.5 10h11L12 21z"/>'),
   caja: svgI('<rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18M7 15h3"/>'),
   recibo: svgI('<path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6"/>'),
@@ -358,6 +360,7 @@ const RUTAS = [
   { re: /^#\/periodo$/, v: vistaPeriodo, nav: 'periodo', miga: 'Reportes / <b>Comparar períodos</b>' },
   { re: /^#\/meses$/, v: vistaMeses, nav: 'meses', miga: 'Reportes / <b>Mes a mes</b>' },
   { re: /^#\/productos$/, v: vistaProductos, nav: 'productos', miga: 'Reportes / <b>Productos</b>' },
+  { re: /^#\/analisis$/, v: vistaAnalisis, nav: 'analisis', miga: 'Reportes / <b>Análisis</b>' },
   { re: /^#\/caja$/, v: vistaCaja, nav: 'caja', miga: 'Control / <b>Control de caja</b>' },
   { re: /^#\/gastos$/, v: vistaGastos, nav: 'gastos', miga: 'Control / <b>Gastos e ingresos</b>' },
   { re: /^#\/z$/, v: vistaZ, nav: 'z', miga: 'Control / <b>Informes Z</b>' },
@@ -381,6 +384,7 @@ function shell(ruta) {
         ${it('periodo', 'calendar', 'Comparar períodos')}
         ${it('meses', 'chart', 'Mes a mes')}
         ${esShares() ? `${it('productos', 'helado', 'Productos')}
+        ${it('analisis', 'analisis', 'Análisis')}
         <div class="grp-t">Control</div>
         ${it('caja', 'caja', 'Control de caja')}
         ${it('gastos', 'recibo', 'Gastos e ingresos')}
@@ -405,7 +409,7 @@ function shell(ruta) {
       <a href="#/periodo" class="${a === 'periodo' ? 'activo' : ''}">${ICO.calendar}Comparar</a>
       ${esShares() ? `<a href="#/productos" class="${a === 'productos' ? 'activo' : ''}">${ICO.helado}Productos</a>
       <a href="#/caja" class="${a === 'caja' ? 'activo' : ''}">${ICO.caja}Caja</a>
-      <a href="#" id="m-mas" class="${['meses', 'gastos', 'z'].includes(a) ? 'activo' : ''}">${ICO.mas}Más</a>` : `<a href="#/meses" class="${a === 'meses' ? 'activo' : ''}">${ICO.chart}Mes a mes</a>`}
+      <a href="#" id="m-mas" class="${['meses', 'gastos', 'z', 'analisis'].includes(a) ? 'activo' : ''}">${ICO.mas}Más</a>` : `<a href="#/meses" class="${a === 'meses' ? 'activo' : ''}">${ICO.chart}Mes a mes</a>`}
     </nav>`;
 }
 
@@ -458,7 +462,7 @@ async function router() {
   $('#b-actualizar').onclick = actualizar;
   const mm = $('#m-mas');
   if (mm) mm.onclick = (e) => { e.preventDefault(); modal(`<h2 style="margin-bottom:12px">Más secciones</h2><div class="mas-lista">
-      <a href="#/meses">${ICO.chart}Mes a mes</a><a href="#/gastos">${ICO.recibo}Gastos e ingresos</a><a href="#/z">${ICO.zeta}Informes Z</a>
+      <a href="#/analisis">${ICO.analisis}Análisis</a><a href="#/meses">${ICO.chart}Mes a mes</a><a href="#/gastos">${ICO.recibo}Gastos e ingresos</a><a href="#/z">${ICO.zeta}Informes Z</a>
       ${esAdmin() ? `<a href="#/config">${ICO.gear}Configuración</a>` : ''}<a href="#/guia">${ICO.libro}Guía de uso</a></div>`, { alMontar: (el, cerrar) => $$('a', el).forEach(x => x.addEventListener('click', () => cerrar())) }); };
   $('#b-tema').onclick = alternarTema;
   const bg = $('#buscar-global');
@@ -1224,6 +1228,243 @@ async function saludShares() {
     { ok: pend === 0, txtNo: 'En curso', t: pend ? `Historial guardado · faltan ${num(pend)} consultas` : 'Historial guardado completo', det: (pend ? 'Se completa solo, sobre todo de noche. ' : '') + tablaPaises },
   ] };
 }
+
+// ===========================================================================
+//  1.3.0: ANÁLISIS — gráficos para ver la información de Shares de un vistazo
+//  Todo sale de la base propia (/api/analisis). Los gráficos se dibujan al ancho real del recuadro,
+//  con detalle al pasar el mouse o tocar, y se vuelven a dibujar si cambia el ancho.
+// ===========================================================================
+const DSEM = ['Lu', 'Ma', 'Mi', 'Ju', 'Vi', 'Sá', 'Do'];   // la base trae 0 = domingo
+const idxDia = (w) => (w + 6) % 7;
+const pctA = (v, dec = 1) => v == null || !isFinite(v) ? '—' : (v * 100).toLocaleString('es-AR', { maximumFractionDigits: dec, minimumFractionDigits: dec }) + '%';
+const pctS = (v) => v == null || !isFinite(v) ? '—' : (v >= 0 ? '+' : '−') + Math.abs(v * 100).toLocaleString('es-AR', { maximumFractionDigits: 1, minimumFractionDigits: 1 }) + '%';
+const kg2 = (v) => v == null || !isFinite(v) ? '—' : v.toLocaleString('es-AR', { maximumFractionDigits: 2, minimumFractionDigits: 2 });
+const mesesAtras = (mes, n) => { let y = +mes.slice(0, 4), m = +mes.slice(5, 7) - n; while (m < 1) { m += 12; y--; } while (m > 12) { m -= 12; y++; } return `${y}-${String(m).padStart(2, '0')}`; };
+const etqMes = (mes) => MESES_C[+mes.slice(5) - 1] + ' ' + mes.slice(2, 4);
+const ley = (items) => `<div class="g-ley">${items.map(([c, t]) => `<span><i class="lz ${c}"></i>${t}</span>`).join('')}</div>`;
+
+// ---- Motor de gráficos XY (líneas, barras, barras apiladas al 100%, puntos) ----
+const AN = new Map(); let anN = 0;
+function grafAn(cfg) {
+  const id = 'a' + (++anN); AN.set(id, cfg);
+  return `<div class="graf an-g" data-an="${id}">${cfg.ley ? ley(cfg.ley) : ''}<div class="g-svg" style="height:${cfg.alto || 230}px"></div><div class="g-tip" hidden></div></div>`;
+}
+function pasoLindo(max) { const crudo = max / 4 || 1, p10 = 10 ** Math.floor(Math.log10(crudo)); return [1, 2, 2.5, 5, 10].map(k => k * p10).find(k => k >= crudo); }
+function dibujarAn(gr) {
+  const cfg = AN.get(gr.dataset.an); if (!cfg) return;
+  const caja = $('.g-svg', gr), W = Math.max(260, Math.round(caja.clientWidth || 560));
+  if (gr.dataset.w === String(W)) return; gr.dataset.w = String(W);
+  const H = cfg.alto || 230, mt = 12, mb = cfg.ejeX ? 40 : 26, ml = cfg.ml || 56, mr = 10;
+  const iw = W - ml - mr, ih = H - mt - mb;
+  let s = '', hits = '';
+  const fy = cfg.fmtY || ((v) => moneyCorto(v));
+  if (cfg.tipo === 'puntos') {
+    const P = cfg.puntos; if (!P.length) { caja.innerHTML = '<div class="vacio">Sin datos en el período.</div>'; return; }
+    const xs = P.map(p => p.x), ys = P.map(p => p.y);
+    const x0 = Math.max(0, Math.min(...xs) * 0.85), x1 = Math.max(...xs) * 1.06, y0 = Math.min(...ys) * 0.9, y1 = Math.max(...ys) * 1.06;
+    const X = (v) => ml + iw * (v - x0) / (x1 - x0), Y = (v) => mt + ih * (1 - (v - y0) / (y1 - y0));
+    const py = pasoLindo(y1 - y0); for (let v = Math.ceil(y0 / py) * py; v <= y1; v += py) s += `<line class="g-grid" x1="${ml}" x2="${W - mr}" y1="${Y(v)}" y2="${Y(v)}"/><text class="g-eje" x="${ml - 8}" y="${Y(v) + 4}" text-anchor="end">${esc(fy(v))}</text>`;
+    const px = pasoLindo(x1 - x0); for (let v = Math.ceil(x0 / px) * px; v <= x1; v += px) s += `<text class="g-eje" x="${X(v)}" y="${H - mb + 16}" text-anchor="middle">${esc(cfg.fmtX(v))}</text>`;
+    if (cfg.ejeX) s += `<text class="g-eje" x="${ml + iw / 2}" y="${H - 6}" text-anchor="middle">${esc(cfg.ejeX)}</text>`;
+    if (cfg.refX != null) s += `<line class="g-ref" x1="${X(cfg.refX)}" x2="${X(cfg.refX)}" y1="${mt}" y2="${mt + ih}"/>`;
+    if (cfg.refY != null) s += `<line class="g-ref" x1="${ml}" x2="${W - mr}" y1="${Y(cfg.refY)}" y2="${Y(cfg.refY)}"/><text class="g-eje" x="${W - mr}" y="${Y(cfg.refY) - 5}" text-anchor="end">${esc(cfg.refYTxt || '')}</text>`;
+    P.forEach((p, i) => {
+      const cx = X(p.x), cy = Y(p.y);
+      s += p.forma === 'cuad' ? `<rect class="g-pt ${p.c}" x="${cx - 4.5}" y="${cy - 4.5}" width="9" height="9" rx="1.5"/>` : `<circle class="g-pt ${p.c}" cx="${cx}" cy="${cy}" r="5"/>`;
+      hits += `<circle class="g-hit" data-i="${i}" cx="${cx}" cy="${cy}" r="11"${p.ir ? ` data-ir="${esc(p.ir)}"` : ''}/>`;
+    });
+    caja.innerHTML = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(cfg.aria || '')}">${s}${hits}</svg>`;
+    conectarTip(gr, caja, W, (h) => ({ x: Number(h.getAttribute('cx')), html: cfg.tip(Number(h.dataset.i)) }));
+    return;
+  }
+  const n = cfg.etqs.length, ser = cfg.series;
+  const vals = ser.flatMap(x => x.datos).filter(v => v != null && isFinite(v));
+  let lo = cfg.min != null ? cfg.min : Math.min(0, ...vals), hi = cfg.max != null ? cfg.max : Math.max(...vals, 0);
+  if (cfg.tipo === 'lineas' && cfg.min == null) { const mn = Math.min(...vals); lo = mn > 0 ? Math.max(0, mn - (hi - mn) * 0.15) : mn; }
+  if (hi === lo) hi = lo + 1;
+  const paso = pasoLindo(hi - lo); lo = Math.floor(lo / paso) * paso; hi = Math.ceil(hi / paso) * paso;
+  const Y = (v) => mt + ih * (1 - (v - lo) / (hi - lo));
+  for (let v = lo; v <= hi + 1e-9; v += paso) s += `<line class="g-grid${Math.abs(v) < 1e-9 && lo < 0 ? ' g-base' : ''}" x1="${ml}" x2="${W - mr}" y1="${Y(v)}" y2="${Y(v)}"/><text class="g-eje" x="${ml - 8}" y="${Y(v) + 4}" text-anchor="end">${esc(fy(v))}</text>`;
+  const bw = iw / n, cx = (i) => ml + bw * i + bw / 2;
+  const cada = Math.max(cfg.etiquetaCada || 1, Math.ceil(n / Math.max(4, Math.floor(iw / 44))));
+  cfg.etqs.forEach((e, i) => { if (i % cada === 0 && e) s += `<text class="g-eje" x="${cx(i)}" y="${H - mb + 16}" text-anchor="middle">${esc(e)}</text>`; });
+  if (cfg.ejeX) s += `<text class="g-eje" x="${ml + iw / 2}" y="${H - 6}" text-anchor="middle">${esc(cfg.ejeX)}</text>`;
+  const barra = (x, y1, y2, w, c) => { const top = Math.min(y1, y2), h = Math.abs(y2 - y1); if (h < 0.5) return ''; const r = Math.min(4, w / 2, h); const arriba = y2 < y1;
+    return arriba ? `<path class="g-bar ${c}" d="M${x},${y1} V${top + r} Q${x},${top} ${x + r},${top} H${x + w - r} Q${x + w},${top} ${x + w},${top + r} V${y1} Z"/>`
+      : `<path class="g-bar ${c}" d="M${x},${y1} V${y2 - r} Q${x},${y2} ${x + r},${y2} H${x + w - r} Q${x + w},${y2} ${x + w},${y2 - r} V${y1} Z"/>`; };
+  if (cfg.tipo === 'barras') {
+    const k = ser.length, w = Math.max(3, Math.min(14, bw * 0.7 / k - 2));
+    ser.forEach((x, j) => x.datos.forEach((v, i) => { if (v == null) return; const x0 = cx(i) - (k * (w + 2) - 2) / 2 + j * (w + 2); s += barra(x0, Y(0), Y(v), w, x.c); }));
+  } else if (cfg.tipo === 'apiladas') {
+    const w = Math.max(4, Math.min(24, bw * 0.62));
+    for (let i = 0; i < n; i++) { let acc = 0; ser.forEach((x, j) => { const v = x.datos[i] || 0; if (v <= 0) return; const ya = Y(acc), yb = Y(acc + v);
+      s += j === ser.length - 1 || ser.slice(j + 1).every(z => !(z.datos[i] > 0)) ? barra(cx(i) - w / 2, ya, yb + 0, w, x.c) : `<rect class="g-bar ${x.c}" x="${cx(i) - w / 2}" y="${yb + 1}" width="${w}" height="${Math.max(0, ya - yb - 2)}"/>`; acc += v; }); }
+  } else {
+    ser.forEach((x) => {
+      let d = '', abierto = false;
+      x.datos.forEach((v, i) => { if (v == null) { abierto = false; return; } d += `${abierto ? 'L' : 'M'}${cx(i)},${Y(v)} `; abierto = true; });
+      s += `<path class="g-linea ${x.c}${x.dash ? ' ' + x.dash : ''}" d="${d}"${x.relleno ? '' : ''}/>`;
+      if (x.relleno) s = `<path class="g-area ${x.c}" d="${d} L${cx(x.datos.length - 1)},${Y(lo)} L${cx(0)},${Y(lo)} Z"/>` + s;
+      const ult = x.datos.map((v, i) => [v, i]).filter(([v]) => v != null).pop();
+      if (ult && cfg.puntoFinal !== false) s += `<circle class="g-fin ${x.c}" cx="${cx(ult[1])}" cy="${Y(ult[0])}" r="4"/>`;
+    });
+  }
+  (cfg.refs || []).forEach(r => { const izq = r.lado === 'izq'; s += `<line class="g-ref" x1="${ml}" x2="${W - mr}" y1="${Y(r.v)}" y2="${Y(r.v)}"/><text class="g-eje g-ref-t" x="${izq ? ml + 6 : W - mr}" y="${Y(r.v) - 6}" text-anchor="${izq ? 'start' : 'end'}">${esc(r.txt)}</text>`; });
+  for (let i = 0; i < n; i++) hits += `<rect class="g-hit" data-i="${i}" x="${ml + bw * i}" y="${mt}" width="${bw}" height="${ih}"/>`;
+  caja.innerHTML = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(cfg.aria || '')}">${s}<line class="g-cruz" x1="0" x2="0" y1="${mt}" y2="${mt + ih}" visibility="hidden"/>${hits}</svg>`;
+  conectarTip(gr, caja, W, (h) => ({ x: Number(h.getAttribute('x')) + Number(h.getAttribute('width')) / 2, html: cfg.tip(Number(h.dataset.i)), cruz: cfg.tipo === 'lineas' }));
+}
+function conectarTip(gr, caja, W, info) {
+  const tip = $('.g-tip', gr), svg = $('svg', caja), cruz = $('.g-cruz', caja);
+  const mostrar = (h) => { const r = info(h); if (!r.html) return;
+    if (cruz && r.cruz) { cruz.setAttribute('x1', r.x); cruz.setAttribute('x2', r.x); cruz.setAttribute('visibility', 'visible'); }
+    tip.innerHTML = r.html; tip.hidden = false; tip.style.left = Math.max(0, r.x + 14 + tip.offsetWidth > W ? r.x - tip.offsetWidth - 14 : r.x + 14) + 'px'; };
+  $$('.g-hit', svg).forEach(h => { h.onmouseenter = () => mostrar(h); h.onclick = (e) => { if (h.dataset.ir) { e.stopPropagation(); location.hash = '#/local/' + encodeURIComponent(h.dataset.ir); return; } mostrar(h); }; });
+  svg.onmouseleave = () => { tip.hidden = true; if (cruz) cruz.setAttribute('visibility', 'hidden'); };
+}
+function conectarAn(root) {
+  $$('.an-g[data-an]', root).forEach(gr => { dibujarAn(gr); if (window.ResizeObserver && !gr._ro) { gr._ro = new ResizeObserver(() => dibujarAn(gr)); gr._ro.observe($('.g-svg', gr)); } });
+}
+
+// ---- La pantalla ----
+async function vistaAnalisis(el) {
+  if (!esShares()) return sinShares(el, 'Análisis');
+  el.innerHTML = barraShares('Análisis', `La información de Shares en gráficos${notaIva()}. Pasá el mouse (o tocá) sobre un gráfico para ver el detalle.`) + '<div id="sh-c"><div class="vacio"><span class="cargando"></span></div></div>';
+  let r = null;
+  const pintar = () => { const c = $('#sh-c', el); if (!c || !r) return; AN.clear(); c.innerHTML = htmlAnalisis(r); conectarAn(c); filtrarLocales(); };
+  conectarBarraShares(el, pintar);
+  r = await api(urlSh('analisis'));
+  pintar();
+}
+
+function htmlAnalisis(r) {
+  const locs = r.locales.filter(l => pasaTipo(l.grupo)), noms = new Set(locs.map(l => l.local));
+  const grupos = Object.keys(r.meses_grupo).filter(g => pasaTipo(g));
+  const sumG = (fn) => grupos.reduce((a, g) => a + (fn(g) || 0), 0);
+  const mesH = r.mes_hasta, parcial = r.hasta < finDeMesF(mesH);
+  const ult12 = Array.from({ length: 12 }, (_, i) => mesesAtras(mesH, 11 - i));
+  const MG = (mes, k) => sumG(g => r.meses_grupo[g]?.[mes]?.[k]);
+  const sinHist = !ult12.some(m => MG(mesesAtras(m, 12), 'v') > 0);
+  const aviso = sinHist ? `<div class="an-aviso">${ICO.info || ''}<span>Todavía no está el historial del año anterior: los gráficos que comparan contra el año pasado se completan solos cuando termine de cargarse (de noche).</span></div>` : '';
+
+  // 1) Precio contra volumen (meses completos)
+  const m1 = (parcial ? ult12.map(m => mesesAtras(m, 1)) : ult12).filter(m => MG(m, 'kg') > 0);
+  let g1 = '<div class="vacio">Sin datos suficientes.</div>';
+  if (m1.length >= 2) {
+    const b = m1[0], base = { v: MG(b, 'v'), kg: MG(b, 'kg'), pk: MG(b, 'hi') / MG(b, 'kg') };
+    const V = m1.map(m => MG(m, 'v') / base.v * 100), K = m1.map(m => MG(m, 'kg') / base.kg * 100), P = m1.map(m => (MG(m, 'hi') / MG(m, 'kg')) / base.pk * 100);
+    const ultI = m1.length - 1;
+    g1 = grafAn({ tipo: 'lineas', alto: 240, etqs: m1.map(etqMes), fmtY: (v) => Math.round(v), refs: [{ v: 100, txt: `${etqMes(b)} = 100`, lado: 'izq' }],
+      ley: [['s1', 'Venta'], ['s2 rayita', 'Precio del kg'], ['s3 punteo', 'Kilos de helado']],
+      series: [{ c: 's1', datos: V }, { c: 's2', dash: 'rayita', datos: P }, { c: 's3', dash: 'punteo', datos: K }],
+      aria: `Índice base ${etqMes(b)} = 100. Al final: venta ${Math.round(V[ultI])}, precio del kg ${Math.round(P[ultI])}, kilos ${Math.round(K[ultI])}.`,
+      tip: (i) => { const m = m1[i]; return `<b>${esc(nomMes(m, true))}</b><div><i class="lz s1"></i>Venta ${money(MG(m, 'v'))} <small>· índice ${Math.round(V[i])}</small></div><div><i class="lz s2"></i>Precio del kg ${money(MG(m, 'hi') / MG(m, 'kg'))} <small>· ${Math.round(P[i])}</small></div><div><i class="lz s3"></i>${kgFmt(MG(m, 'kg'))} <small>· ${Math.round(K[i])}</small></div>`; } });
+    const cv = V[ultI] / 100 - 1, cp = P[ultI] / 100 - 1, ck = K[ultI] / 100 - 1;
+    g1 = `<p class="an-lec">De ${esc(nomMes(m1[0]))} a ${esc(nomMes(m1[ultI]))}: la venta ${cv >= 0 ? 'subió' : 'bajó'} <b>${pctS(cv)}</b>, el precio del kilo <b>${pctS(cp)}</b> y los kilos vendidos <b>${pctS(ck)}</b>.</p>` + g1;
+  }
+
+  // 2) Estacionalidad por semana
+  const A = String(r.anio), Ap = String(r.anio - 1);
+  const semH = semanaDelAnio(r.hasta);
+  const SW = (a, s) => sumG(g => r.semanas[g]?.[a]?.[s]);
+  const sems = Array.from({ length: 53 }, (_, i) => i);
+  // la semana 0 y la última del año son incompletas (no son de 7 días): no se dibujan para no mostrar caídas falsas
+  const incompleta = (anio, s) => s === 0 || (s === semanaDelAnio(`${anio}-12-31`) && diaSemF(`${anio}-12-31`) !== 0);
+  const dA = sems.map(s => !incompleta(+A, s) && (s < semH || (s === semH && diaSemF(r.hasta) === 0)) ? (SW(A, s) || null) : null), dB = sems.map(s => incompleta(+Ap, s) ? null : (SW(Ap, s) || null));
+  const g2 = grafAn({ tipo: 'lineas', alto: 230, etqs: sems.map(s => s % 4 === 1 ? 'S' + s : ''), etiquetaCada: 1, puntoFinal: true,
+    ley: [['s1', A], ['sg punteo', Ap]], series: [{ c: 'sg', dash: 'punteo', datos: dB }, { c: 's1', datos: dA, relleno: true }],
+    aria: `Venta por semana de ${A} contra ${Ap}.`,
+    tip: (i) => `<b>Semana ${i}</b><div><i class="lz s1"></i>${A}: ${dA[i] == null ? 'sin datos' : money(dA[i])}</div><div><i class="lz sg"></i>${Ap}: ${dB[i] == null ? 'sin datos' : money(dB[i])}</div>${dA[i] && dB[i] ? `<div class="tv">${variacion(dA[i], dB[i], { chico: true })}</div>` : ''}` });
+
+  // 3) Todos los locales contra mismos locales
+  const v3 = ult12.map(m => {
+    const ant = mesesAtras(m, 12); let a = 0, b = 0, ma = 0, mb = 0, n = 0;
+    for (const l of noms) { const x = r.meses[l]?.[m], y = r.meses[l]?.[ant]; a += x?.v || 0; b += y?.v || 0;
+      if (x?.v > 0 && y?.v > 0 && y.d >= x.d * 0.8) { ma += x.v; mb += y.v; n++; } }
+    return { m, tot: b > 0 ? a / b - 1 : null, mis: mb > 0 ? ma / mb - 1 : null, n };
+  });
+  const g3 = v3.some(x => x.tot != null) ? grafAn({ tipo: 'barras', alto: 230, etqs: v3.map(x => etqMes(x.m)), fmtY: (v) => Math.round(v * 100) + '%',
+    ley: [['s1', 'Todos los locales'], ['s2', 'Mismos locales']], series: [{ c: 's1', datos: v3.map(x => x.tot) }, { c: 's2', datos: v3.map(x => x.mis) }],
+    aria: 'Variación contra el año anterior, mes a mes: todos los locales y mismos locales.',
+    tip: (i) => { const x = v3[i]; return `<b>${esc(nomMes(x.m, true))}${x.m === mesH && parcial ? ' (hasta el ' + (+r.hasta.slice(8)) + ')' : ''}</b><div><i class="lz s1"></i>Todos: ${pctS(x.tot)}</div><div><i class="lz s2"></i>Mismos locales: ${pctS(x.mis)} <small>· ${num(x.n)} locales</small></div>`; } })
+    : '<div class="vacio">Hace falta el historial del año anterior.</div>';
+
+  // Período: por local
+  const P = locs.map(l => ({ l: l.local, g: l.grupo, x: r.periodo[l.local] })).filter(z => z.x && z.x.v > 0).sort((a, b) => b.x.v - a.x.v);
+  const totP = P.reduce((a, z) => a + z.x.v, 0);
+
+  // 4) Día de la semana
+  const fila4 = (nombre, arr, extra = '') => {
+    const prom = Array.from({ length: 7 }, (_, j) => { const w = (j + 1) % 7, x = arr[w]; return x && x.d ? x.v / x.d : null; });
+    const mx = Math.max(...prom.filter(v => v != null), 0);
+    return `<div class="hm-f"${extra}><b title="${esc(nombre)}">${esc(nombre)}</b>${prom.map((v, j) => { if (v == null || !mx) return '<span class="hm-c vacia">—</span>'; const p = v / mx, k = Math.min(4, Math.floor(p * 5 - 0.0001));
+      return `<span class="hm-c n${k}" title="${esc(nombre)} · ${DSEM[j]}: promedio ${money(v)} por día (${Math.round(p * 100)}% del mejor día)">${Math.round(p * 100)}</span>`; }).join('')}</div>`; };
+  const tot4 = Array.from({ length: 7 }, (_, w) => P.reduce((a, z) => { const x = r.dias_semana[z.l]?.[w]; return x ? { d: Math.max(a.d, x.d), v: a.v + x.v } : a; }, { d: 0, v: 0 }));
+  const g4 = P.length ? `<div class="hm"><div class="hm-f hm-cab"><b></b>${DSEM.map(d => `<span>${d}</span>`).join('')}</div>${fila4('Total', tot4, ' style="font-weight:600"')}
+      <div class="hm-cuerpo">${P.map(z => fila4(z.l, r.dias_semana[z.l] || [], ` data-local="${esc(z.l)}"`)).join('')}</div></div>
+      <div class="hm-esc"><span>Menos</span>${[0, 1, 2, 3, 4].map(k => `<i class="hm-c n${k}"></i>`).join('')}<span>Más</span><small>Cada número es la venta promedio de ese día, en % del mejor día del local.</small></div>` : '<div class="vacio">Sin datos en el período.</div>';
+
+  // 5) Mezcla de productos
+  const CAT5 = [['helados', 'Helado', 's1'], ['palitos', 'Palitos', 's2'], ['alfajores', 'Alfajores', 's3']];
+  const mix = (cats) => { const t = Object.values(cats).reduce((a, x) => a + x.i, 0) || 1; const p = CAT5.map(([k]) => (cats[k]?.i || 0) / t); return [...p, Math.max(0, 1 - p.reduce((a, b) => a + b, 0))]; };
+  const catsTot = {}; P.forEach(z => Object.entries(z.x.cats).forEach(([k, v]) => { (catsTot[k] ||= { i: 0 }).i += v.i; }));
+  const fila5 = (nombre, cats, extra = '') => { const m = mix(cats), nm = [...CAT5.map(c => c[1]), 'Resto']; return `<div class="mx-f"${extra}><b title="${esc(nombre)}">${esc(nombre)}</b><div class="mx-b" title="${esc(nombre)}: ${m.map((v, i) => nm[i] + ' ' + pctA(v, 0)).join(' · ')}">${m.map((v, i) => v > 0.004 ? `<span class="${['s1', 's2', 's3', 's4'][i]}" style="width:${(v * 100).toFixed(2)}%"></span>` : '').join('')}</div><span class="mx-p">${pctA(m[0], 0)}</span></div>`; };
+  const g5 = P.length ? ley([...CAT5.map(c => [c[2], c[1]]), ['s4', 'Resto (conitos, chocolates, frascos, varios)']]) + `<div class="mx">${fila5('Total', catsTot, ' style="font-weight:600"')}<div class="mx-cuerpo">${[...P].sort((a, b) => mix(b.x.cats)[0] - mix(a.x.cats)[0]).map(z => fila5(z.l, z.x.cats, ` data-local="${esc(z.l)}"`)).join('')}</div></div><p class="nota-tabla">Ordenado por participación del helado. El % de la derecha es el helado.</p>` : '<div class="vacio">Sin datos en el período.</div>';
+
+  // 6) Kilos por ticket
+  const K6 = P.filter(z => z.x.o > 0 && z.x.cats.helados?.c > 0).map(z => ({ l: z.l, k: z.x.cats.helados.c / z.x.o })).sort((a, b) => b.k - a.k);
+  const prom6 = K6.length ? P.reduce((a, z) => a + (z.x.cats.helados?.c || 0), 0) / P.reduce((a, z) => a + (z.x.o || 0), 0) : 0, mx6 = Math.max(...K6.map(x => x.k), 0.01) * 1.05;
+  const g6 = K6.length ? ley([['s1', 'Kilos por ticket'], ['s2', '15% o más arriba del promedio'], ['ref', `Promedio de la red: ${kg2(prom6)} kg`]]) + `<div class="kt"><div class="kt-cuerpo">${K6.map(x => `<div class="kt-f" data-local="${esc(x.l)}" data-ir="${esc(x.l)}"><b title="${esc(x.l)}">${esc(x.l)}</b><div class="kt-pista"><i class="${x.k >= prom6 * 1.15 ? 's2' : 's1'}" style="width:${(x.k / mx6 * 100).toFixed(2)}%"></i><em style="left:${(prom6 / mx6 * 100).toFixed(2)}%"></em></div><span>${kg2(x.k)} kg</span></div>`).join('')}</div></div>` : '<div class="vacio">Sin datos de helado en el período.</div>';
+
+  // 7) Ticket contra clientes
+  const P7 = P.filter(z => z.x.o > 0);
+  const tkProm = totP / (P7.reduce((a, z) => a + z.x.o, 0) || 1), opProm = P7.reduce((a, z) => a + z.x.o, 0) / (P7.length || 1);
+  const g7 = P7.length ? grafAn({ tipo: 'puntos', alto: 280, ejeX: 'Clientes (tickets) en el período', fmtX: (v) => num(v), fmtY: (v) => money(v), ml: 76,
+    refX: opProm, refY: tkProm, refYTxt: 'Ticket promedio',
+    ley: [['s1', 'Propios'], ['s2 cuad', 'Franquicias'], ['ref', 'Promedios']],
+    puntos: P7.map(z => ({ x: z.x.o, y: z.x.v / z.x.o, c: z.g === 'Propios' ? 's1' : 's2', forma: z.g === 'Propios' ? '' : 'cuad', ir: z.l })),
+    aria: `${P7.length} locales: clientes contra ticket promedio.`,
+    tip: (i) => { const z = P7[i]; return `<b>${esc(z.l)}</b><div>${num(z.x.o)} tickets</div><div>Ticket promedio ${money(z.x.v / z.x.o)}</div><div><small>Venta ${money(z.x.v)} · tocá para ver la ficha</small></div>`; } }) : '<div class="vacio">Sin datos en el período.</div>';
+
+  // 8) Concentración
+  let acc = 0; const cum = P.map(z => (acc += z.x.v) / (totP || 1));
+  const nPara = (p) => cum.findIndex(v => v >= p) + 1;
+  const g8 = P.length > 2 ? `<p class="an-lec">Los primeros <b>${num(nPara(0.5))}</b> locales hacen el 50% de la venta y los primeros <b>${num(nPara(0.8))}</b>, el 80% (sobre ${num(P.length)} locales con venta).</p>` + grafAn({ tipo: 'lineas', alto: 220, min: 0, max: 1, fmtY: (v) => Math.round(v * 100) + '%', etqs: cum.map((_, i) => String(i + 1)), ejeX: 'Cantidad de locales, de mayor a menor venta', puntoFinal: false,
+    refs: [{ v: 0.8, txt: '80%' }, { v: 0.5, txt: '50%' }], series: [{ c: 's1', datos: cum, relleno: true }], aria: `Concentración de la venta en ${P.length} locales.`,
+    tip: (i) => `<b>Primeros ${i + 1} locales</b><div>${pctA(cum[i])} de la venta</div><div><small>${esc(P[i].l)}: ${money(P[i].x.v)}</small></div>` }) : '<div class="vacio">Sin datos suficientes.</div>';
+
+  // 9) Cómo se cobra
+  const c9 = ult12.map(m => { const v = MG(m, 'v') || 0, tj = MG(m, 'tj'), ef = MG(m, 'ef'), mp = MG(m, 'mp'), on = MG(m, 'on'); return v > 0 ? [tj / v, ef / v, mp / v, on / v, Math.max(0, 1 - (tj + ef + mp + on) / v)] : [null, null, null, null, null]; });
+  const NOM9 = ['Tarjeta', 'Efectivo', 'Mercado Pago', 'Online', 'Otros'];
+  const mpCero = ult12.every(m => !(MG(m, 'mp') > 0)) && ult12.some(m => MG(m, 'v') > 0);
+  const g9 = grafAn({ tipo: 'apiladas', alto: 230, min: 0, max: 1, etqs: ult12.map(etqMes), fmtY: (v) => Math.round(v * 100) + '%',
+    ley: NOM9.map((t, i) => [['s1', 's2', 's3', 's4', 'sg'][i], t]), series: NOM9.map((t, i) => ({ c: ['s1', 's2', 's3', 's4', 'sg'][i], datos: c9.map(x => x[i]) })),
+    aria: 'Participación de cada medio de cobro, mes a mes.',
+    tip: (i) => c9[i][0] == null ? '' : `<b>${esc(nomMes(ult12[i], true))}</b>${NOM9.map((t, j) => `<div><i class="lz ${['s1', 's2', 's3', 's4', 'sg'][j]}"></i>${t}: ${pctA(c9[i][j])}</div>`).join('')}` })
+    + (mpCero ? '<p class="nota-tabla">Mercado Pago figura en 0 porque Shares todavía no lo informa (consulta hecha a Shares).</p>' : '');
+
+  const card = (n, t, sub, body, ancho) => `<section class="panel an-card${ancho ? ' an-ancho' : ''}"><div class="panel-titulo"><h2><span class="an-n">${n}</span>${t}</h2></div><div class="panel-pad"><p class="an-sub">${sub}</p>${body}</div></section>`;
+  return `${aviso}
+    <h2 class="an-sec">Tendencia <small>· los 12 meses que terminan en ${esc(nomMes(mesH))}</small></h2>
+    <div class="an-grid">
+      ${card(1, 'Precio contra volumen', 'Índice: el primer mes vale 100. Si la venta sube por precio y no por kilos, se ve acá.', g1)}
+      ${card(2, 'Estacionalidad', 'Venta semana a semana: este año contra el anterior.', g2)}
+      ${card(3, 'Todos los locales contra mismos locales', 'Variación contra el año anterior. "Mismos locales" cuenta solo los que ya vendían ese mes del año pasado.', g3)}
+      ${card(9, 'Cómo se cobra', 'Participación de cada medio de cobro sobre la venta, mes a mes.', g9)}
+    </div>
+    <h2 class="an-sec">En el período elegido <small>· ${esc(rangoTxt(r.desde, r.hasta))}</small></h2>
+    <div class="an-grid">
+      ${card(4, 'Día de la semana', 'Qué días vende más cada local.', g4)}
+      ${card(5, 'Mezcla de productos', 'Qué parte de la venta es cada categoría, por local.', g5)}
+      ${card(6, 'Kilos por ticket', 'Cuánto helado lleva cada cliente. La línea punteada es el promedio de la red.', g6)}
+      ${card(7, 'Ticket contra clientes', 'Cada punto es un local. Tocá un punto para ver su ficha.', g7)}
+      ${card(8, 'Concentración', 'Qué parte de la venta hacen los locales que más venden.', g8, true)}
+    </div>`;
+}
+const finDeMesF = (mes) => { const [y, m] = mes.split('-').map(Number); return `${mes}-${String(new Date(Date.UTC(y, m, 0)).getUTCDate()).padStart(2, '0')}`; };
+const diaSemF = (f) => new Date(f + 'T12:00:00Z').getUTCDay();
+// Semana del año como la cuenta la base (strftime %W: semanas que empiezan el lunes; los días antes del primer lunes son la semana 0)
+function semanaDelAnio(f) { const d = new Date(f + 'T12:00:00Z'), ene1 = new Date(Date.UTC(d.getUTCFullYear(), 0, 1, 12)); const yd = Math.round((d - ene1) / 864e5); return Math.floor((yd + 7 - ((d.getUTCDay() + 6) % 7)) / 7); }
 
 // ---------------------------------------------------------------------------
 //  Guía de uso
