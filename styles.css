@@ -1436,11 +1436,11 @@ html, body { touch-action: manipulation; }
 .cl-dos { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 16px; } .cl-dos.uno { grid-template-columns: minmax(0, 1fr); }
 .cl-dos > .cl-sec { min-width: 0; }
 .men { color: var(--neg); } .mas { color: var(--pos); }
-.tm { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; position: relative; }
+.tm { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; position: relative; }
 .tm-c { display: flex; flex-direction: column; align-items: center; text-align: center; min-width: 0; }
 .tm-c strong { font: 800 clamp(14px, 1.7vw, 19px) var(--display); font-variant-numeric: tabular-nums; white-space: nowrap; margin-bottom: 8px; }
 .tm-t { position: relative; width: 26px; height: 176px; border-radius: 13px 13px 0 0; background: var(--surface-2); border: 3px solid var(--line-strong); border-bottom: 0; }
-.tm-t i { position: absolute; left: 3px; right: 3px; bottom: -6px; height: var(--n); border-radius: 9px 9px 0 0; background: var(--c); transform-origin: bottom; animation: tm-sube 1.1s cubic-bezier(.2,.8,.3,1) backwards; animation-delay: calc(var(--i) * 110ms); }
+.tm-t i { position: absolute; left: 3px; right: 3px; bottom: -6px; height: calc(var(--n) + 6px); border-radius: 9px 9px 0 0; background: var(--c); transform-origin: bottom; animation: tm-sube 1.1s cubic-bezier(.2,.8,.3,1) backwards; animation-delay: calc(var(--i) * 110ms); }
 @keyframes tm-sube { from { transform: scaleY(0); } }
 .tm-t::after { content: ""; position: absolute; left: -9px; right: -9px; top: 50%; border-top: 2px dashed var(--muted); }
 .tm-b { width: 48px; height: 48px; margin-top: -8px; border-radius: 50%; background: var(--c); border: 3px solid var(--line-strong); position: relative; z-index: 1; }
@@ -1493,3 +1493,19 @@ html, body { touch-action: manipulation; }
 .kt-f:focus-visible, .in-tf:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
 .hm-f[data-local]:hover > b, .mx-f[data-local]:hover > b, .in-tf:hover > b { color: var(--accent-ink); }
 .pr-kilo .kt-cuerpo { max-height: 560px; }
+
+/* 1.7.0: calor y frío por estación del año, día habitual y avance de la carga */
+.ep { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.ep-c { min-width: 0; padding: 14px 8px 12px; border-radius: 14px; background: var(--surface-2); }
+.ep-c h3 { margin: 0 0 12px; text-align: center; font: 700 15px/1.2 var(--display); text-transform: none; letter-spacing: 0; color: var(--text); }
+.ep-c .tm-t { height: 132px; background: var(--surface); } .ep-c .tm-t.sin i { display: none; } .ep-c .tm-c strong { font-size: clamp(13px, 1.3vw, 17px); }
+.ep-x { display: flex; gap: 12px; align-items: center; margin: 14px 0 0; font-size: 14px; line-height: 1.5; } .ep-x .ic { width: 44px; height: 38px; flex: none; }
+.qm { display: grid; gap: 10px; }
+.qm-f { display: grid; grid-template-columns: 170px minmax(0, 1fr) 92px; gap: 14px; align-items: center; font-size: 14px; }
+.qm-f b { font: 800 16px var(--display); text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.qm-b { position: relative; height: 22px; border-radius: 6px; background: var(--surface-2); overflow: hidden; } .qm-b::after { content: ""; position: absolute; left: 50%; top: 0; bottom: 0; border-left: 2px dashed var(--muted); margin-left: -1px; }
+.qm-b i { position: absolute; top: 3px; bottom: 3px; background: var(--pos); border-radius: 0 4px 4px 0; } .qm-b i.neg { background: var(--neg); border-radius: 4px 0 0 4px; }
+.es-av { display: block; height: 8px; margin-top: 12px; border-radius: 4px; background: rgba(255,255,255,.25); overflow: hidden; } .es-av i { display: block; height: 100%; background: #fff; border-radius: 4px; }
+.cl-dos { margin-bottom: 16px; } .cl-dos > .panel { margin: 0; }
+@media (max-width: 720px) { .ep { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; } .ep-c .tm-t { height: 108px; } .qm-f { grid-template-columns: 118px minmax(0, 1fr) 76px; gap: 10px; font-size: 13px; } .qm-f b { font-size: 14px; } }
+.av-carga { margin-bottom: 16px; }
