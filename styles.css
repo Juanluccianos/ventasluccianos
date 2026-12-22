@@ -1344,3 +1344,23 @@ html, body { touch-action: manipulation; }
 @media (max-width: 860px) { .cb-l { max-height: 260px; } .cb-o { min-height: 42px; } }
 @media (max-width: 700px) { .sh-fila:first-child { gap: 6px; } #sh-pre { display: contents; } }
 .tl-buscar[hidden] { display: none; }
+/* 1.5.0: Clima */
+.cl-f { display: grid; grid-template-columns: 128px minmax(0, 1fr) 62px 74px; gap: 10px; align-items: center; height: 34px; font-size: 13.5px; }
+.cl-f > b { font-weight: 500; white-space: nowrap; }
+.cl-f > strong, .cl-f > small { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.cl-f > small { color: var(--muted); font-size: 12px; }
+.cl-p { position: relative; height: 16px; }
+.cl-p i { position: absolute; top: 0; bottom: 0; }
+.cl-p i.pos { background: var(--s1); border-radius: 0 4px 4px 0; }
+.cl-p i.neg { background: var(--s2); border-radius: 4px 0 0 4px; }
+.cl-p em { position: absolute; top: -6px; bottom: -6px; width: 1px; background: var(--muted); }
+.tabla-wrap.cl-pron { max-height: 460px; overflow: auto; overscroll-behavior: contain; }
+.cl-ais { margin: 12px 0 0; padding-top: 12px; border-top: 1px solid var(--line); font-size: 13px; color: var(--muted); }
+.cl-ais b { color: var(--text); }
+.cl-falta h2 { margin-bottom: 8px; }
+.cl-falta p { margin: 0 0 6px; }
+.cl-d { display: inline-block; white-space: nowrap; padding: 2px 8px; border-radius: var(--r-sm); font-variant-numeric: tabular-nums; }
+.cl-d.lv { background: var(--hm0); color: var(--hmt); }
+.cl-d.ll { background: var(--hm1); color: var(--hmt); font-weight: 600; }
+:root[data-theme="dark"] .cl-d.ll { color: #e6f1fb; }
+@media (max-width: 700px) { .cl-f { grid-template-columns: 116px minmax(0, 1fr) 56px; gap: 8px; font-size: 13px; } .cl-f > small { display: none; } }
