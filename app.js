@@ -1097,38 +1097,75 @@ function barraShares(titulo, sub) {
   return `<div class="encabezado"><div><h1>${titulo}</h1><p>${sub}</p></div></div>
     <div class="panel" style="margin-bottom:16px"><div class="filtros">
       <div class="sh-fila"><div class="seg seg-f" id="sh-pre" style="margin:0">${PRESETS_SH.map(([v, x]) => `<button type="button" data-p="${v}" class="${F.preset === v ? 'on' : ''}">${x}</button>`).join('')}</div>
-        ${F.preset !== '7' || F.local || F.tipo ? `<button type="button" class="btn btn-chico sh-limpiar" id="sh-limpiar">${ICO.x || '×'}Limpiar filtros</button>` : ''}</div>
+        ${botonLimpiar('lim-a')}</div>
       <div class="sh-fila">
         <div class="campo"><label for="sh-d">Desde</label><input type="date" id="sh-d" value="${esc(F.desde)}" required></div>
         <div class="campo"><label for="sh-h">Hasta</label><input type="date" id="sh-h" value="${esc(F.hasta)}" required></div>
-        <div class="campo campo-local"><label for="sh-loc">Local</label><select id="sh-loc">${opcionesLocal()}</select></div>
+        <div class="campo campo-local"><label for="sh-loc">Local</label><div class="cb"><input type="text" id="sh-loc" role="combobox" aria-expanded="false" aria-controls="sh-loc-l" aria-autocomplete="list" autocomplete="off" spellcheck="false" placeholder="Todos los locales" value="${esc(F.local || '')}"><span class="cb-ch">${ICO.chev}</span><div class="cb-l" id="sh-loc-l" role="listbox" hidden></div></div></div>
         <div class="campo"><span class="lbl-campo">Tipo de local</span><div class="seg seg-f" id="sh-tipo" style="margin:0">${TIPOS_LOC.map(([v, x]) => `<button type="button" data-t="${v}" class="${(F.tipo || '') === v ? 'on' : ''}">${x}</button>`).join('')}</div></div>
+        ${botonLimpiar('lim-b')}
       </div>
     </div></div>`;
 }
-// Selector de local: la lista se guarda por región la primera vez que llega de cualquier pantalla de Shares
-function opcionesLocal() {
-  const ls = (S.locSh?.[S.region] || []), sel = S.fs?.local || '';
-  const grupo = (g) => { const xs = ls.filter(l => l.grupo === g); return xs.length ? `<optgroup label="${g}">${xs.map(l => `<option value="${esc(l.local)}"${l.local === sel ? ' selected' : ''}>${esc(l.local)}</option>`).join('')}</optgroup>` : ''; };
-  return `<option value="">Todos los locales</option>${sel && !ls.some(l => l.local === sel) ? `<option value="${esc(sel)}" selected>${esc(sel)}</option>` : ''}${grupo('Propios')}${grupo('Franquicias')}`;
+const hayFiltrosSh = () => !!S.fs && (S.fs.preset !== '7' || !!S.fs.local || !!S.fs.tipo);
+// Va pegado a los períodos; en pantallas medianas, donde ahí no entra, pegado al tipo de local (se ve uno solo)
+const botonLimpiar = (c) => `<button type="button" class="sh-limpiar ${c}" ${hayFiltrosSh() ? '' : 'hidden'}>${ICO.x}Limpiar filtros</button>`;
+function mostrarLimpiar(el) { $$('.sh-limpiar', el).forEach(b => { b.hidden = !hayFiltrosSh(); }); }
+// Campo de local: se escribe y la lista se va achicando (sin importar tildes ni mayúsculas). Flechas, Enter y Escape.
+// La lista se guarda por región la primera vez que llega de cualquier pantalla de Shares.
+function conectarLocal(el, elegir) {
+  const inp = $('#sh-loc', el), lista = $('#sh-loc-l', el); if (!inp) return;
+  let act = -1, escribio = false;
+  const actual = () => S.fs?.local || '';
+  const ops = () => $$('.cb-o', lista);
+  const marcar = (i) => { const o = ops(); act = o.length ? Math.max(0, Math.min(o.length - 1, i)) : -1; o.forEach((x, k) => x.classList.toggle('act', k === act));
+    if (act >= 0) { inp.setAttribute('aria-activedescendant', o[act].id); o[act].scrollIntoView({ block: 'nearest' }); } else inp.removeAttribute('aria-activedescendant'); };
+  const pintar = () => {
+    const q = escribio ? sinTilde(inp.value.trim()) : '', ls = S.locSh?.[S.region] || [], sel = actual();
+    let n = 0;
+    const op = (v, t) => `<div class="cb-o${v === sel ? ' sel' : ''}" role="option" id="sh-loc-o${n++}" aria-selected="${v === sel}" data-v="${esc(v)}"><span>${esc(t)}</span>${v === sel ? ICO.check : ''}</div>`;
+    // primero los que empiezan con lo escrito, después los que lo contienen
+    const orden = (xs) => q ? [...xs].sort((a, b) => sinTilde(b.local).startsWith(q) - sinTilde(a.local).startsWith(q)) : xs;
+    const grupo = (g) => { const xs = orden(ls.filter(l => l.grupo === g && (!q || sinTilde(l.local).includes(q)))); return xs.length ? `<div class="cb-g">${g}</div>${xs.map(l => op(l.local, l.local)).join('')}` : ''; };
+    const cuerpo = (q ? '' : op('', 'Todos los locales')) + grupo('Propios') + grupo('Franquicias');
+    lista.innerHTML = !ls.length ? '<div class="cb-v">Cargando los locales…</div>' : cuerpo || '<div class="cb-v">Ningún local coincide con la búsqueda.</div>';
+    const i = ops().findIndex(o => o.classList.contains('sel'));
+    marcar(escribio ? 0 : Math.max(0, i));   // si borró todo, queda marcado "Todos los locales"
+  };
+  const abrir = () => { if (!lista.hidden) return; lista.hidden = false; inp.setAttribute('aria-expanded', 'true'); pintar();
+    if (innerWidth <= 860) scrollTo({ top: Math.max(0, inp.getBoundingClientRect().top + scrollY - 100) }); };   // celular: que la lista entre arriba del teclado y de la barra de abajo
+  const cerrar = () => { lista.hidden = true; escribio = false; inp.setAttribute('aria-expanded', 'false'); inp.removeAttribute('aria-activedescendant'); inp.value = actual(); };
+  const tomar = (v) => { const cambia = v !== actual(); if (cambia) S.fs = { ...S.fs, local: v, tipo: v ? '' : S.fs.tipo }; cerrar(); inp.blur(); if (cambia) elegir(v); };
+  inp.onfocus = () => { inp.select(); abrir(); };
+  inp.onclick = abrir;
+  inp.oninput = () => { escribio = true; abrir(); pintar(); };
+  inp.onblur = cerrar;
+  inp.onkeydown = (e) => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); if (lista.hidden) abrir(); else marcar(act + (e.key === 'ArrowDown' ? 1 : -1)); }
+    else if (e.key === 'Enter') { e.preventDefault(); if (lista.hidden) return abrir(); const o = ops()[act]; if (o) tomar(o.dataset.v); }
+    else if (e.key === 'Escape' && !lista.hidden) { e.preventDefault(); e.stopPropagation(); cerrar(); }
+  };
+  lista.onmousedown = (e) => e.preventDefault();   // que tocar la lista (o su barra) no le saque el foco al campo
+  lista.onclick = (e) => { const o = e.target.closest('.cb-o'); if (o) tomar(o.dataset.v); };
+  inp._refrescar = () => { if (!lista.hidden) pintar(); };
 }
 function guardarLocalesSh(locs) {
   if (!locs || !locs.length) return;
   const prev = S.locSh?.[S.region] || [], m = new Map(prev.map(l => [l.local, l]));
   locs.forEach(l => m.set(l.local, { local: l.local, grupo: l.grupo }));
   S.locSh = { ...(S.locSh || {}), [S.region]: [...m.values()].sort((a, b) => a.local.localeCompare(b.local, 'es')) };
-  const sl = document.getElementById('sh-loc'); if (sl && sl.options.length !== S.locSh[S.region].length + 1) sl.innerHTML = opcionesLocal();
+  document.getElementById('sh-loc')?._refrescar?.();
 }
 function conectarBarraShares(el, repintar, { recargarLocal = false } = {}) {
-  const bl = $('#sh-limpiar', el); if (bl) bl.onclick = () => { S.fs = null; router(); };
+  $$('.sh-limpiar', el).forEach(b => { b.onclick = () => { S.fs = null; router(); }; });
   const sl = $('#sh-loc', el);
-  if (sl) sl.onchange = () => { S.fs = { ...S.fs, local: sl.value, tipo: sl.value ? '' : S.fs.tipo }; if (sl.value) $$('#sh-tipo button', el).forEach(x => x.classList.toggle('on', !x.dataset.t)); recargarLocal ? router() : repintar(); };
+  conectarLocal(el, (v) => { if (v) $$('#sh-tipo button', el).forEach(x => x.classList.toggle('on', !x.dataset.t)); mostrarLimpiar(el); recargarLocal ? router() : repintar(); });
   $('#sh-pre', el).onclick = (e) => { const b = e.target.closest('[data-p]'); if (!b) return; const rg = presetRango(b.dataset.p, S.ultimo[S.region]); S.fs = { ...S.fs, preset: b.dataset.p, desde: rg[0], hasta: rg[1] }; router(); };
   $('#sh-tipo', el).onclick = (e) => { const b = e.target.closest('[data-t]'); if (!b || b.dataset.t === (S.fs.tipo || '')) return;
     const habiaLocal = !!S.fs.local, g = (S.locSh?.[S.region] || []).find(l => l.local === S.fs.local)?.grupo;
     const sacarLocal = habiaLocal && b.dataset.t && g && g !== b.dataset.t;   // el local elegido no es de ese tipo: se vuelve a "Todos los locales"
     S.fs = { ...S.fs, tipo: b.dataset.t, local: sacarLocal ? '' : S.fs.local }; if (sacarLocal && sl) sl.value = '';
-    $$('#sh-tipo button', el).forEach(x => x.classList.toggle('on', x === b)); sacarLocal && recargarLocal ? router() : repintar(); };
+    $$('#sh-tipo button', el).forEach(x => x.classList.toggle('on', x === b)); mostrarLimpiar(el); sacarLocal && recargarLocal ? router() : repintar(); };
   ['#sh-d', '#sh-h'].forEach(s => $(s, el).onchange = () => {
     const d = $('#sh-d', el).value, h = $('#sh-h', el).value;
     if (!d || !h) return;
