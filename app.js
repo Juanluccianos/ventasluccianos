@@ -1718,94 +1718,187 @@ function semanaDelAnio(f) { const d = new Date(f + 'T12:00:00Z'), ene1 = new Dat
 //  Guía de uso
 // ---------------------------------------------------------------------------
 // ===========================================================================
-//  1.5.0: CLIMA — cuánto cambia la venta según el clima (solo clima medido en los aeropuertos)
-//  Local y tipo de local son los mismos filtros de las demás pantallas (S.fs); el período es propio (S.clP), en meses.
+//  1.6.0: CLIMA — el efecto del clima en la venta, contado con una escena que cambia (sol, nubes, lluvia, rayos)
+//  Sin tablas: escena con conos (cada cono = 10% de la venta de un día habitual), lluvia contra venta día por día,
+//  termómetros, nube con los locales más afectados y tarjetas de pronóstico. Local y tipo de local: los filtros de siempre (S.fs).
 // ===========================================================================
-const PER_CLIMA = [['3', 'Últimos 3 meses'], ['6', 'Últimos 6 meses'], ['12', 'Últimos 12 meses'], ['todo', 'Todo lo cargado']];
+const PER_CLIMA = [['3', '3 meses'], ['6', '6 meses'], ['12', '12 meses'], ['todo', 'Todo lo cargado']];
 const CL_MIN = 5;   // con menos días que esto no se muestra una variación
 function rangoClima(p) {
   const u = S.ultimo[S.region] || diaAR(-1);
   if (p === 'todo') return [sumarDiasF(u, -760), u];
   const d = new Date(u + 'T12:00:00Z'); d.setUTCMonth(d.getUTCMonth() - Number(p)); return [sumarDiasF(d.toISOString().slice(0, 10), 1), u];
 }
+// ---- Dibujos ----
+const NUBE_D = 'M18 46a14 14 0 0 1 1.6-27.9A20 20 0 0 1 58 14.5a16 16 0 0 1 20.5 10.300A11 11 0 0 1 76 46Z';
+// Ícono del tiempo con movimiento: sol que gira, nube que flota, gotas que caen, rayo que destella
+function icoCielo(t, cls = '') {
+  const sol = (x, y, r) => `<g class="ic-sol" style="transform-origin:${x}px ${y}px">${Array.from({ length: 8 }, (_, i) => { const a = i * Math.PI / 4; return `<path d="M${(x + Math.cos(a) * (r + 5)).toFixed(1)} ${(y + Math.sin(a) * (r + 5)).toFixed(1)}L${(x + Math.cos(a) * (r + 11)).toFixed(1)} ${(y + Math.sin(a) * (r + 11)).toFixed(1)}"/>`; }).join('')}</g><circle class="ic-disco" cx="${x}" cy="${y}" r="${r}"/>`;
+  const nube = (dy, c = '') => `<g transform="translate(0 ${dy})"><path class="ic-nube ${c}" d="${NUBE_D}"/></g>`;
+  const gotas = (n) => Array.from({ length: n }, (_, i) => `<path class="ic-gota" style="animation-delay:${(-i * 0.37).toFixed(2)}s" d="M${28 + i * (40 / Math.max(1, n - 1))} 62l-3 9"/>`).join('');
+  const c = { sol: sol(48, 42, 17), par: sol(64, 28, 13) + nube(18), nub: nube(4, 'atras') + nube(18), llu: nube(8) + gotas(4), tor: nube(4, 'oscura') + gotas(3) + '<path class="ic-rayo" d="M50 48l-9 16h8l-4 14 14-19h-8l5-11z"/>' };
+  return `<svg class="ic ${cls}" viewBox="0 0 96 84" aria-hidden="true">${c[t] || c.nub}</svg>`;
+}
+const NOM_CIELO = { sol: 'Despejado', par: 'Parcialmente nublado', nub: 'Nublado', llu: 'Lluvia', tor: 'Tormenta' };
+const CONO = (i) => { const g = [['#f3e2b8', '#e9b7c0'], ['#c9d8a0', '#f3e2b8'], ['#e9b7c0', '#8a5a3c'], ['#f6efe0', '#c9d8a0'], ['#8a5a3c', '#f3e2b8']][i % 5];
+  const f = (a, b, c, d) => `<path d="M8 34h28L22 78z" fill="${c}"/><path d="M13 34l15 25M22 34l9 15M31 34L16 59M22 34l-9 15" stroke="${d}" stroke-width="1.4" fill="none"/><path d="M7 35a15 13 0 0 1 30 0q-3.5 4-7.5 0-3.5 4-7.5 0-4 4-7.5 0-4 4-7.5 0z" fill="${a}"/><circle cx="22" cy="16" r="11.5" fill="${b}"/>`;
+  return `<span class="co" style="--i:${i}"><svg viewBox="0 0 44 80" class="co-v" aria-hidden="true">${f('#fff', '#fff', '#fff', 'none')}</svg><svg viewBox="0 0 44 80" class="co-l" aria-hidden="true">${f(g[0], g[1], '#d99a4e', '#b87a35')}</svg></span>`; };
+
+const ESCENAS = [
+  ['sol', 'Sol', 'En un día de sol', 'sol'], ['calor', 'Mucho calor', 'Con más de 4° sobre lo normal', 'sol'], ['nublado', 'Nublado', 'Con el cielo nublado', 'nub'], ['frio', 'Mucho frío', 'Con más de 4° bajo lo normal', 'par'],
+  ['lluvia', 'Lluvia', 'Cuando llueve de 3 a 5 horas', 'llu'], ['lluviazo', 'Lluvia todo el día', 'Cuando llueve 6 horas o más', 'llu'], ['tormenta', 'Tormenta', 'Con tormenta eléctrica', 'tor'],
+];
+const azar = (i, k) => { const x = Math.sin(i * 127.1 + k * 311.7) * 43758.5453; return x - Math.floor(x); };
+function cieloHtml() {
+  const nubes = [[68, 2, 1.9, 46], [50, 21, .95, 60], [57, 5, 1.35, 52], [86, 19, 1.15, 66], [76, 33, .8, 74]].map(([x, y, e, d], i) => `<svg class="es-nube n${i}" viewBox="0 0 96 50" style="left:${x}%;top:${y}%;--e:${e};--d:${d}s" aria-hidden="true"><path d="${NUBE_D}"/></svg>`).join('');
+  const gotas = Array.from({ length: 170 }, (_, i) => `<i class="${i > 79 ? 'mas' : ''}" style="left:${(azar(i, 1) * 104 - 2).toFixed(1)}%;--y:${(azar(i, 2) * 80).toFixed(0)}%;--t:${(0.75 + azar(i, 3) * 0.55).toFixed(2)}s;--r:${(-azar(i, 4) * 2).toFixed(2)}s;--h:${(16 + azar(i, 5) * 20).toFixed(0)}px"></i>`).join('');
+  return `<div class="es-cielo" aria-hidden="true"><div class="es-sol"><b></b></div><div class="es-nubes">${nubes}</div><div class="es-lluvia">${gotas}</div>
+    <svg class="es-rayo r1" viewBox="0 0 60 150"><path d="M34 0L12 62h17L16 150 52 48H33L46 0z"/></svg><svg class="es-rayo r2" viewBox="0 0 60 150"><path d="M34 0L12 62h17L16 150 52 48H33L46 0z"/></svg><div class="es-destello"></div><div class="es-piso"></div></div>`;
+}
+
+// Una nube del ancho del recuadro: globos de distinto tamaño sobre una base pareja (no se deforma en el celular)
+function nubeLarga(W) {
+  const n = Math.max(4, Math.round(W / 105)), paso = (W - 60) / (n - 1);
+  return `<svg class="nb-n" width="${W}" height="96" viewBox="0 0 ${W} 96" aria-hidden="true"><rect x="4" y="50" width="${W - 8}" height="38" rx="19"/>${Array.from({ length: n }, (_, i) => { const r = i === 0 || i === n - 1 ? 26 : 30 + azar(i, 7) * 14; return `<circle cx="${(30 + paso * i).toFixed(0)}" cy="${(62 - r * 0.42).toFixed(0)}" r="${r.toFixed(0)}"/>`; }).join('')}${Array.from({ length: n - 1 }, (_, i) => `<circle cx="${(30 + paso * (i + 0.5)).toFixed(0)}" cy="50" r="30"/>`).join('')}</svg>`;
+}
 async function vistaClima(el) {
   const F = filtrosShares(); S.clP = S.clP || '12';
-  const hay = () => S.clP !== '12' || !!S.fs.local || !!S.fs.tipo;
-  const limpiar = (c) => `<button type="button" class="sh-limpiar ${c}" ${hay() ? '' : 'hidden'}>${ICO.x}Limpiar filtros</button>`;
-  el.innerHTML = `<div class="encabezado"><div><h1>Clima</h1><p>Cuánto cambia la venta cuando llueve o hace calor. Se usa solo el clima medido en la estación más cercana a cada local.</p></div></div>
-    <div class="panel" style="margin-bottom:16px"><div class="filtros">
-      <div class="sh-fila"><div class="seg seg-f" id="sh-pre" style="margin:0">${PER_CLIMA.map(([v, x]) => `<button type="button" data-p="${v}" class="${S.clP === v ? 'on' : ''}">${x}</button>`).join('')}</div></div>
-      <div class="sh-fila">
+  const hay = S.clP !== '12' || !!S.fs.local || !!S.fs.tipo;
+  el.innerHTML = `<div class="encabezado"><div><h1>Clima</h1><p>Cuánto cambia la venta con el sol, la lluvia y las tormentas.</p></div></div>
+    <div id="cl-c"><div class="es es-carga" data-e="nublado">${cieloHtml()}</div></div>
+    <div class="panel cl-filtros"><div class="filtros"><div class="sh-fila">
+        <div class="campo"><span class="lbl-campo">Período</span><div class="seg seg-f" id="sh-pre" style="margin:0">${PER_CLIMA.map(([v, x]) => `<button type="button" data-p="${v}" class="${S.clP === v ? 'on' : ''}">${x}</button>`).join('')}</div></div>
         <div class="campo campo-local"><label for="sh-loc">Local</label><div class="cb"><input type="text" id="sh-loc" role="combobox" aria-expanded="false" aria-controls="sh-loc-l" aria-autocomplete="list" autocomplete="off" spellcheck="false" placeholder="Todos los locales" value="${esc(F.local || '')}"><span class="cb-ch">${ICO.chev}</span><div class="cb-l" id="sh-loc-l" role="listbox" hidden></div></div></div>
         <div class="campo"><span class="lbl-campo">Tipo de local</span><div class="seg seg-f" id="sh-tipo" style="margin:0">${TIPOS_LOC.map(([v, x]) => `<button type="button" data-t="${v}" class="${(F.tipo || '') === v ? 'on' : ''}">${x}</button>`).join('')}</div></div>
-        ${limpiar('')}
-      </div></div></div><div id="cl-c"><div class="vacio"><span class="cargando"></span></div></div>`;
-  $$('.sh-limpiar', el).forEach(b => b.onclick = () => { S.clP = '12'; S.fs = { ...S.fs, local: '', tipo: '' }; router(); });
+        <button type="button" class="sh-limpiar" ${hay ? '' : 'hidden'}>${ICO.x}Limpiar filtros</button>
+      </div></div></div><div id="cl-r"></div>`;
+  $('.sh-limpiar', el).onclick = () => { S.clP = '12'; S.fs = { ...S.fs, local: '', tipo: '' }; router(); };
   conectarLocal(el, () => router());
   $('#sh-pre', el).onclick = (e) => { const b = e.target.closest('[data-p]'); if (b && b.dataset.p !== S.clP) { S.clP = b.dataset.p; router(); } };
   $('#sh-tipo', el).onclick = (e) => { const b = e.target.closest('[data-t]'); if (b && b.dataset.t !== (S.fs.tipo || '')) { S.fs = { ...S.fs, tipo: b.dataset.t, local: '' }; router(); } };
-  const [d, h] = rangoClima(S.clP);
-  const r = await api(`/api/clima?region=${S.region}&desde=${d}&hasta=${h}${S.fs.local ? '&local=' + encodeURIComponent(S.fs.local) : ''}${S.fs.tipo ? '&tipo=' + encodeURIComponent(S.fs.tipo) : ''}`);
+  const [d, h] = rangoClima(S.clP), base = `/api/clima?region=${S.region}&desde=${d}&hasta=${h}`;
+  const r = await api(`${base}${S.fs.local ? '&local=' + encodeURIComponent(S.fs.local) : ''}${S.fs.tipo ? '&tipo=' + encodeURIComponent(S.fs.tipo) : ''}`);
   if (!S.fs.local && !S.fs.tipo) guardarLocalesSh(r.estaciones);
-  else if (!S.locSh?.[S.region]) api(`/api/clima?region=${S.region}&desde=${d}&hasta=${h}`).then(x => guardarLocalesSh(x.estaciones)).catch(() => {});
-  const c = $('#cl-c', el); if (c) c.innerHTML = htmlClima(r);
+  else if (!S.locSh?.[S.region]) api(base).then(x => guardarLocalesSh(x.estaciones)).catch(() => {});
+  const c = $('#cl-c', el), c2 = $('#cl-r', el); if (!c || !c2) return;
+  c.innerHTML = climaEscena(r); c2.innerHTML = climaResto(r);
+  conectarEscena(c, r); conectarClima(c2, r);
 }
-function htmlClima(r) {
-  const L = Object.fromEntries(r.lluvia.map(x => [x.k, x])), T = Object.fromEntries(r.temp.map(x => [x.k, x]));
-  const vr = (x) => !x || x.n < CL_MIN ? '<span class="var nd chico">pocos días</span>' : `<span class="var ${x.var >= 0 ? 'sube' : 'baja'} chico">${x.var >= 0 ? '▲' : '▼'} ${pctS(x.var)}</span>`;
-  // Barras a la izquierda (vende menos) y a la derecha (vende más) de un día habitual
-  const barras = (fs) => {
-    const ok = fs.filter(([, x]) => x && x.n >= CL_MIN), neg = Math.max(0.02, ...ok.map(([, x]) => -x.var)) * 1.05, pos = Math.max(0.02, ...ok.map(([, x]) => x.var)) * 1.05, z = neg / (neg + pos) * 100;
-    return `<div class="cl-b">${fs.map(([t, x]) => { const hayD = x && x.n >= CL_MIN, w = hayD ? Math.abs(x.var) / (neg + pos) * 100 : 0;
-      return `<div class="cl-f" title="${esc(t)}: ${hayD ? pctS(x.var) : 'pocos días'} (${num(x?.n || 0)} días de venta)"><b>${esc(t)}</b><div class="cl-p"><i class="${hayD && x.var < 0 ? 'neg' : 'pos'}" style="left:${hayD && x.var < 0 ? z - w : z}%;width:${w}%"></i><em style="left:${z}%"></em></div><strong>${hayD ? pctS(x.var) : '—'}</strong><small>${num(x?.n || 0)} días</small></div>`; }).join('')}</div>`; };
-  const solo = S.fs?.local, imp = r.impacto, sinDato = r.cuenta.sin_dato;
-  const avisos = [];
-  if (r.cargando) avisos.push('El historial del clima se está cargando. Los números se completan solos.');
-  const pocos = !r.alcanza;
-  let cuerpo;
-  if (pocos) {
-    cuerpo = `<section class="panel panel-pad cl-falta"><h2>Todavía no alcanza para sacar conclusiones</h2>
-      <p>Para comparar hacen falta al menos 8 días de lluvia medidos y las ventas de las semanas anteriores y siguientes a cada uno. ${solo ? 'Con un solo local puede llevar más tiempo: probá con todos los locales o con un período más largo.' : r.ventas_desde ? `En ${esc(reg().nombre)} hay ventas cargadas desde el ${esc(fechaLarga(r.ventas_desde))}.` : ''}</p>
-      <p class="muted">Esta sección se completa sola a medida que se carga el historial. No se muestran resultados parciales para no llevar a una conclusión equivocada.</p></section>`;
-  } else {
-    const kp = (et, x, sub) => kpi(et, x && x.n >= CL_MIN ? pctS(x.var) : "—", sub);
-    const locs = r.locales.map(l => ({ ...l, e: r.estaciones.find(x => x.local === l.local) || {} })).sort((a, b) => (a.lluvia.n >= CL_MIN ? a.lluvia.var : 9) - (b.lluvia.n >= CL_MIN ? b.lluvia.var : 9) || a.local.localeCompare(b.local, 'es'));
-    const tp = Object.fromEntries(r.tipos.map(x => [x.k, x])), hayTp = tp.calle?.n >= 20 && tp.shopping?.n >= 20;
-    cuerpo = `<div class="kpis">
-        ${kp('Lluvia de 3 a 5 horas', L.h3, 'contra un día habitual')}
-        ${kp('Lluvia de 6 horas o más', L.h6, 'contra un día habitual')}
-        ${kp('Mucho calor para la época', T.mcalor, 'contra un día habitual')}
-        ${kpi('Efecto de los días de lluvia', (imp.dif < 0 ? '−' : '+') + (Math.abs(imp.dif) >= 1e7 ? moneyCorto(Math.abs(imp.dif)) : money(Math.abs(imp.dif))), `estimado, ${pctA(Math.abs(imp.dif) / (imp.total || 1))} de la venta`)}
-      </div>
-      <div class="an-grid">
-        <section class="panel"><div class="panel-titulo"><h2>Según la lluvia</h2></div><div class="panel-pad"><p class="an-lec">Horas con lluvia mientras el local está abierto, contra un día habitual.</p>
-          ${barras([['Sin lluvia', L.sin], ['3 a 5 horas', L.h3], ['6 horas o más', L.h6]])}
-          <p class="cl-ais">Lluvia aislada (1 o 2 horas): <b>${L.aislada?.n >= CL_MIN ? pctS(L.aislada.var) : 'pocos días'}</b>. Es orientativo: pudo llover en la estación y no en el local. No se cuenta como día de lluvia.</p></div></section>
-        <section class="panel"><div class="panel-titulo"><h2>Según la temperatura</h2></div><div class="panel-pad"><p class="an-lec">Días sin lluvia, según la diferencia con la temperatura normal de la época.</p>
-          ${barras([['Más de 4° menos', T.mfrio], ['2° a 4° menos', T.frio], ['Normal', T.normal], ['2° a 4° más', T.calor], ['Más de 4° más', T.mcalor]])}</div></section>
-      </div>
-      ${hayTp ? `<section class="panel" style="margin-top:16px"><div class="panel-titulo"><h2>Días de lluvia: a la calle o en shopping</h2></div><div class="panel-pad">${barras([['A la calle', tp.calle], ['En shopping', tp.shopping]])}</div></section>` : ''}
-      ${solo ? '' : `<section class="panel" style="margin-top:16px"><div class="panel-titulo"><h2>A qué locales les pega más</h2><span class="tag-sec">de mayor a menor caída con lluvia</span></div>
-        <div class="tabla-wrap"><table class="t-locales t-sh"><thead><tr><th>Local</th><th>Ciudad</th><th class="num">Días de lluvia</th><th class="num">Con lluvia</th><th class="num">Días de calor</th><th class="num">Con calor</th></tr></thead>
-        <tbody>${locs.map(l => `<tr class="click" data-local="${esc(l.local)}" data-ir="${esc(l.local)}"><td><b>${esc(l.local)}</b></td><td>${esc(l.e.ciudad || '—')}</td><td class="num">${num(l.lluvia.n)}</td><td class="num">${vr(l.lluvia)}</td><td class="num">${num(l.calor.n)}</td><td class="num">${vr(l.calor)}</td></tr>`).join('')}</tbody></table></div>
-        <p class="nota-tabla">Lluvia: 3 horas o más con el local abierto. Calor: más de 2° por encima de lo normal, sin lluvia. Con menos de ${CL_MIN} días no se muestra la variación.</p></section>`}`;
+const dinero = (v) => Math.abs(v) >= 1e7 ? moneyCorto(v) : money(v);
+const pctN = (v) => Math.abs(v * 100).toLocaleString('es-AR', { maximumFractionDigits: 1, minimumFractionDigits: 1 }) + '%';
+const masMenos = (v) => Math.abs(v) < 0.01 ? 'casi lo mismo que siempre' : `${pctN(v)} ${v > 0 ? 'más' : 'menos'}`;
+function datosEscena(r) {
+  const E = Object.fromEntries((r.escenas || []).map(x => [x.k, x])), T = Object.fromEntries(r.temp.map(x => [x.k, x]));
+  return { ...E, calor: T.mcalor, frio: T.mfrio };
+}
+function climaEscena(r) {
+  const D = datosEscena(r), aviso = r.cargando ? `<p class="es-aviso">${ICO.info}El historial del clima se está cargando. Los números se completan solos.</p>` : '';
+  if (!r.alcanza) {   // sin conclusiones todavía: el tiempo de hoy en la ciudad con más locales
+    const p = r.pronostico[0], hoy = p?.dias[0], e = { sol: 'sol', par: 'sol', nub: 'nublado', llu: 'lluvia', tor: 'tormenta' }[hoy?.s] || 'nublado';
+    return `<div class="es" data-e="${e}">${cieloHtml()}<div class="es-txt">${hoy ? `<p class="es-pre">Pronóstico de hoy en ${esc(p.ciudad)}</p><h2 class="es-num">${hoy.tmax == null ? '' : hoy.tmax + '°'}</h2><p class="es-sub">${NOM_CIELO[hoy.s] || ''}</p>` : `<h2 class="es-num chico">Juntando datos del clima</h2>`}
+        <p class="es-falta"><b>El efecto en la venta todavía no se puede mostrar.</b> Para que sea confiable hacen falta al menos 8 días de lluvia medidos y las ventas de las semanas anteriores y siguientes.${S.fs?.local ? ' Con un solo local puede llevar más tiempo.' : r.ventas_dias ? ` En ${esc(reg().nombre)} hay ${num(r.ventas_dias)} ${r.ventas_dias === 1 ? 'día' : 'días'} de ventas ${r.ventas_dias === 1 ? 'cargado' : 'cargados'}. Se completa solo.` : ''}</p>${aviso}</div></div>`;
   }
-  // Pronóstico: aparte y rotulado
-  const pr = r.pronostico.filter(x => x.dias.length), dias = pr[0]?.dias.map(d => d.f) || [];
-  const cel = (d) => !d ? '<td class="num">—</td>' : `<td class="num"><span class="cl-d${d.mm >= 5 ? ' ll' : d.mm >= 1 ? ' lv' : ''}">${d.tmax == null ? '—' : d.tmax + '°'} · ${d.mm >= 1 ? num(Math.round(d.mm)) + ' mm' : 'seco'}</span></td>`;
-  const pron = pr.length ? `<section class="panel" style="margin-top:16px"><div class="panel-titulo"><h2>Próximos días</h2><span class="tag">Pronóstico</span></div>
-      <div class="tabla-wrap tabla-mm cl-pron"><table class="t-sh"><thead><tr><th class="fija">Ciudad</th>${dias.map(f => `<th class="num">${esc(diaCorto(f))} ${+f.slice(8)}</th>`).join('')}</tr></thead>
-      <tbody>${pr.map(c => `<tr><td class="fija"><b>${esc(c.ciudad)}</b></td>${dias.map(f => cel(c.dias.find(d => d.f === f))).join('')}</tr>`).join('')}</tbody></table></div>
-      <p class="nota-tabla">Temperatura máxima y lluvia prevista de 11 a 24 h. Es un pronóstico y puede cambiar: no interviene en los resultados de esta pantalla. Fuente: Instituto Meteorológico de Noruega.</p></section>` : '';
-  const e = r.estaciones, sin = e.filter(x => !x.estacion).length;
-  const est = `<details class="panel in-det"><summary><span>${ICO.chev}</span><b>Con qué estación se mide cada local</b><small>${sin ? `${num(e.length - sin)} con estación y ${num(sin)} sin estación cercana, que no se usan` : 'Todos los locales tienen una estación cercana'}</small></summary>
-      <div class="tabla-wrap"><table class="t-locales t-sh"><thead><tr><th>Local</th><th>Ciudad</th><th>Ubicación</th><th>Estación</th><th class="num">Distancia</th><th class="num">Días medidos</th></tr></thead>
-      <tbody>${e.map(x => `<tr data-local="${esc(x.local)}"><td><b>${esc(x.local)}</b></td><td>${esc(x.ciudad || 'Sin asignar')}</td><td>${x.tipo === 'shopping' ? 'Shopping' : x.tipo ? 'A la calle' : '—'}</td><td>${esc(x.estacion || (x.ciudad ? 'Sin estación cercana' : '—'))}</td><td class="num">${x.estacion ? num(x.km) + ' km' : '—'}</td><td class="num">${x.cobertura == null ? '—' : x.cobertura + '%'}</td></tr>`).join('')}</tbody></table></div></details>`;
-  const como = `<section class="panel panel-pad guia-txt" style="margin-top:16px"><h2 style="margin-bottom:8px">Cómo se calcula</h2>
-      <p><b>Día habitual:</b> lo que ese local vende normalmente ese mismo día de la semana, según las 4 semanas anteriores y las 4 siguientes. Así no se confunde la lluvia con la temporada ni un martes con un sábado.</p>
-      <p><b>Clima:</b> partes horarios de los aeropuertos y, para la costa, la estación de Telpin en Pinamar, que informa los milímetros del día (3 mm o más cuenta como día de lluvia). Si en un día faltan mediciones, ese día no se usa${sinDato ? ` (${num(sinDato)} de ${num(r.cuenta.dias)} en este período)` : ''}. No se completa con estimaciones.</p>
-      <p><b>Alcance:</b> la estación puede estar a varios kilómetros del local. A más distancia, más días en que llueve en un lugar y no en el otro: entre 40 y 75 km coinciden 7 u 8 de cada 10 días de lluvia. Sirve para ver cuánto pesa el clima en muchos días, no para explicar la venta de un día puntual.</p></section>`;
-  return `${avisos.map(a => `<div class="an-aviso" style="margin-bottom:16px">${ICO.info}<span>${esc(a)}</span></div>`).join('')}${cuerpo}${pron}${est}${como}`;
+  const ok = ESCENAS.filter(([k]) => D[k]?.n >= CL_MIN);
+  return `<div class="es con-conos" data-e="${ok[0]?.[0] || 'sol'}">${cieloHtml()}
+    <div class="es-txt" aria-live="polite" aria-atomic="true"><p class="es-pre"></p><h2 class="es-num"></h2><p class="es-sub"></p>${aviso}</div>
+    <div class="es-conos" role="img" aria-label="">${Array.from({ length: 12 }, (_, i) => CONO(i)).join('')}</div>
+    <p class="es-ley">Cada cono es el 10% de la venta de un día habitual</p>
+    <div class="es-sel" role="group" aria-label="Elegir el clima">${ok.map(([k, t, , ic]) => `<button type="button" data-e="${k}" aria-pressed="false">${icoCielo(ic)}<span>${t}</span></button>`).join('')}</div></div>`;
+}
+let relojEscena = null;
+function conectarEscena(c, r) {
+  clearInterval(relojEscena);
+  const es = $('.es.con-conos', c); if (!es) return;
+  const D = datosEscena(r), bs = $$('.es-sel button', es), quieto = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const poner = (k) => {
+    const def = ESCENAS.find(x => x[0] === k), x = D[k]; if (!def || !x) return;
+    es.dataset.e = k; bs.forEach(b => { const on = b.dataset.e === k; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); if (on) { const t = b.parentNode; if (t.scrollWidth > t.clientWidth) t.scrollTo({ left: b.offsetLeft - (t.clientWidth - b.offsetWidth) / 2, behavior: quieto ? 'auto' : 'smooth' }); } });
+    $('.es-pre', es).textContent = def[2] + ' se vende';
+    $('.es-num', es).textContent = masMenos(x.var); $('.es-num', es).classList.toggle('chico', Math.abs(x.var) < 0.01);
+    $('.es-sub', es).textContent = r.dia_tipico ? `${S.fs?.local ? 'El local' : 'La red'} vende ${dinero(r.dia_tipico)} en un día habitual. En un día así, unos ${dinero(r.dia_tipico * (1 + x.var))}.` : '';
+    const lleno = 10 * (1 + x.var);
+    $$('.co', es).forEach((q, i) => { const f = Math.max(0, Math.min(1, lleno - i)); q.style.setProperty('--f', f.toFixed(3)); q.classList.toggle('extra', i >= 10); q.classList.toggle('fuera', i >= 10 && f <= 0.02); });
+    $('.es-conos', es).setAttribute('aria-label', `${(Math.round(lleno * 10) / 10).toLocaleString('es-AR')} de 10 conos`);
+  };
+  const ks = bs.map(b => b.dataset.e), ini = ks.includes('lluvia') ? ks.indexOf('lluvia') : 0;
+  bs.forEach(b => b.onclick = () => { clearInterval(relojEscena); $('.es-txt', es).setAttribute('aria-live', 'polite'); poner(b.dataset.e); });
+  poner(ks[ini]);
+  // Pasa sola por todos los climas una vez, hasta que alguien elige uno
+  if (!quieto && ks.length > 1) { $('.es-txt', es).setAttribute('aria-live', 'off'); let i = ini, vueltas = 0;
+    relojEscena = setInterval(() => { if (!es.isConnected) return clearInterval(relojEscena); if (es.matches(':hover') || document.hidden) return; i = (i + 1) % ks.length; poner(ks[i]); if (++vueltas >= ks.length) clearInterval(relojEscena); }, 5200); }
+}
+
+function climaResto(r) {
+  const T = Object.fromEntries(r.temp.map(x => [x.k, x])), ais = r.lluvia.find(x => x.k === 'aislada'), imp = r.impacto, solo = S.fs?.local;
+  let out = '';
+  if (r.alcanza) {
+    out += `<section class="cl-plata"><span class="cl-par">${icoCielo('llu')}</span><p>${imp.dif < 0 ? 'En este período los días de lluvia restaron' : 'En este período los días de lluvia sumaron'} <b>${dinero(Math.abs(imp.dif))}</b><small>Estimado contra un día habitual. Es el ${pctN(imp.dif / (imp.total || 1))} de la venta.</small></p></section>`;
+    if (r.diario.length > 20) out += `<section class="panel cl-sec"><div class="cl-tit"><h2>${(r.lluvia.find(x => x.k === 'h3')?.var || 0) < -0.02 ? 'Llueve y la venta baja' : 'La lluvia y la venta'}</h2><p>Arriba, las horas de lluvia de cada día. Abajo, cuánto se vendió contra un día habitual. ${solo ? 'En azul, los días de lluvia.' : 'Cuanto más azul la barra, en más locales llovió ese día.'}</p></div>
+        <div class="graf cl-dia"><div class="g-svg" style="height:352px"></div><div class="g-tip" hidden></div></div></section>`;
+    // Termómetros
+    const ts = [['mfrio', 'Más de 4° menos', '#3f86c9'], ['frio', '2° a 4° menos', '#7fb2dd'], ['normal', 'Lo normal', '#8c9a6b'], ['calor', '2° a 4° más', '#eda13b'], ['mcalor', 'Más de 4° más', '#dc4f2a']];
+    const mx = Math.max(0.05, ...ts.map(([k]) => T[k]?.n >= CL_MIN ? Math.abs(T[k].var) : 0));
+    const termo = `<section class="panel cl-sec"><div class="cl-tit"><h2>Con más calor, más helado</h2><p>Días sin lluvia, según cuánto se apartó la temperatura de lo normal para la época.</p></div><div class="tm">${ts.map(([k, t, col], i) => { const x = T[k], ok = x?.n >= CL_MIN, nv = ok ? 50 + x.var / mx * 42 : 0;
+      return `<div class="tm-c" title="${esc(t)}: ${ok ? pctS(x.var) : 'pocos días'} (${num(x?.n || 0)} días de venta)"><strong class="${ok ? (x.var < 0 ? 'men' : 'mas') : ''}">${ok ? pctS(x.var) : 'Pocos días'}</strong><div class="tm-t" style="--c:${col};--n:${nv.toFixed(1)}%;--i:${i}"><i></i></div><div class="tm-b" style="--c:${col}"></div><span>${t}</span></div>`; }).join('')}</div></section>`.replace('Con más calor, más helado', (T.mcalor?.n >= CL_MIN && T.mfrio?.n >= CL_MIN && T.mcalor.var > T.mfrio.var + 0.02) ? 'Con más calor, más venta' : 'La temperatura y la venta');
+    const tp = Object.fromEntries(r.tipos.map(x => [x.k, x])), hayTp = tp.calle?.n >= 20 && tp.shopping?.n >= 20;
+    const edif = { calle: '<svg viewBox="0 0 120 90" aria-hidden="true"><path class="ed-p" d="M14 34h92v50H14z"/><path class="ed-t" d="M8 34l8-16h88l8 16z"/><path class="ed-v" d="M24 44h34v26H24zM70 44h22v40H70z"/><path class="ed-s" d="M8 86h104"/></svg>', shopping: '<svg viewBox="0 0 120 90" aria-hidden="true"><path class="ed-p" d="M8 22h104v62H8z"/><path class="ed-t" d="M8 14h104v10H8z"/><path class="ed-v" d="M18 32h20v14H18zM50 32h20v14H50zM82 32h20v14H82zM18 54h20v14H18zM82 54h20v14H82zM48 54h24v30H48z"/><path class="ed-s" d="M4 86h112"/></svg>' };
+    const tipos = hayTp ? `<section class="panel cl-sec"><div class="cl-tit"><h2>A la calle o en un shopping</h2><p>Cuánto cambia la venta en los días de lluvia.</p></div><div class="ed">${['calle', 'shopping'].map(k => `<div class="ed-c">${edif[k]}<strong class="${tp[k].var < 0 ? 'men' : 'mas'}">${pctS(tp[k].var)}</strong><span>${k === 'calle' ? 'A la calle' : 'En shopping'}</span></div>`).join('')}</div></section>` : '';
+    out += `<div class="cl-dos${hayTp ? '' : ' uno'}">${termo}${tipos}</div>`;
+    const conL = r.locales.filter(l => l.lluvia.n >= CL_MIN);
+    if (!solo && conL.length > 1) out += `<section class="panel cl-sec"><div class="cl-tit con"><div><h2>A quién le pega más la lluvia</h2><p>Cuanto más larga la lluvia, más baja la venta de ese local en un día de lluvia.</p></div>${conL.length > 10 ? `<div class="seg seg-f" id="cl-ord"><button type="button" class="${S.clO === 'menos' ? '' : 'on'}" data-o="mas">Los más afectados</button><button type="button" class="${S.clO === 'menos' ? 'on' : ''}" data-o="menos">Los que mejor aguantan</button></div>` : ''}</div><div id="cl-nube"></div></section>`;
+    if (ais?.n >= CL_MIN) out += `<p class="cl-nota">Los días con 1 o 2 horas de lluvia no se cuentan como días de lluvia, porque pudo llover en la estación y no en el local. En esos días se vendió ${masMenos(ais.var)}.</p>`;
+  }
+  // Pronóstico
+  const pr = r.pronostico.filter(x => x.dias.length);
+  if (pr.length) out += `<section class="cl-pron"><div class="cl-tit con"><div><h2>Lo que viene</h2><p>Pronóstico de 11 a 24 h para las ciudades con locales. Puede cambiar y no interviene en los resultados.</p></div></div><div class="cd" id="cl-ciu"></div></section>`;
+  // Estaciones: por estación, no por fila
+  const porE = new Map(); r.estaciones.forEach(x => { const k = x.estacion || ''; if (!porE.has(k)) porE.set(k, []); porE.get(k).push(x); });
+  const gr = [...porE].sort((a, b) => (a[0] === '') - (b[0] === '') || b[1].length - a[1].length);
+  out += `<details class="panel in-det cl-est"><summary><span>${ICO.chev}</span><b>De dónde sale el clima</b><small>Qué estación mide a cada local y cómo se hace la cuenta</small></summary><div class="cl-como">
+      <p><b>Solo mediciones.</b> Son los partes horarios de los aeropuertos y, para la costa atlántica, la estación de Telpin en Pinamar, que informa los milímetros del día. Si a un día le faltan mediciones, no se usa${r.cuenta.sin_dato ? ` (${num(r.cuenta.sin_dato)} de ${num(r.cuenta.dias)} en este período)` : ''}.</p>
+      <p><b>Día habitual.</b> Lo que ese local vende normalmente ese mismo día de la semana, según las 4 semanas anteriores y las 4 siguientes. Así no se confunde la lluvia con la temporada, ni un martes con un sábado.</p>
+      <p><b>Hasta dónde llega.</b> La estación puede estar a varios kilómetros. Sirve para ver cuánto pesa el clima en muchos días, no para explicar la venta de un día puntual.</p>
+      <div class="ce">${gr.map(([k, xs]) => `<div class="ce-g"><h3>${k ? esc(k) : 'Sin estación asignada'}</h3><div>${xs.sort((a, b) => (a.km || 0) - (b.km || 0)).map(x => `<span data-local="${esc(x.local)}">${esc(x.local)}${x.estacion ? `<small>${num(x.km)} km</small>` : ''}</span>`).join('')}</div></div>`).join('')}</div>
+      <p class="muted">Pronóstico: Instituto Meteorológico de Noruega.</p></div></details>`;
+  return out;
+}
+function conectarClima(c, r) {
+  const gr = $('.cl-dia', c); if (gr) { const f = () => dibujarLluvia(gr, r.diario); f(); if (window.ResizeObserver) new ResizeObserver(f).observe($('.g-svg', gr)); }
+  const nb = $('#cl-nube', c);
+  if (nb) { const pintar = () => { const ls = r.locales.filter(l => l.lluvia.n >= CL_MIN).sort((a, b) => a.lluvia.var - b.lluvia.var), v = S.clO === 'menos' ? ls.slice(-10).reverse() : ls.slice(0, 10), mx = Math.max(0.1, ...ls.map(l => -l.lluvia.var));
+      nb.innerHTML = `<div class="nb">${nubeLarga(nb.clientWidth || 600)}<div class="nb-f">${v.map((l, i) => { const x = l.lluvia.var; return `<button type="button" class="nb-c" data-local="${esc(l.local)}" data-ir="${esc(l.local)}" style="--i:${i}" title="${esc(l.local)}: ${pctS(x)} en ${num(l.lluvia.n)} días de lluvia"><i style="height:${(18 + Math.max(0, -x) / mx * 150).toFixed(0)}px"></i><strong>${pctS(x)}</strong><span>${esc(l.local)}</span></button>`; }).join('')}</div></div>`; filtrarLocales();
+      $$('.nb-c', nb).forEach(b => b.onclick = () => { location.hash = '#/local/' + encodeURIComponent(b.dataset.ir); }); };
+    pintar(); const o = $('#cl-ord', c); if (o) o.onclick = (e) => { const b = e.target.closest('[data-o]'); if (!b) return; S.clO = b.dataset.o; $$('button', o).forEach(x => x.classList.toggle('on', x === b)); pintar(); }; }
+  const cd = $('#cl-ciu', c);
+  if (cd) { let todas = false; const pr = r.pronostico.filter(x => x.dias.length);
+    const efecto = (ciu) => { const ns = new Set(r.estaciones.filter(e => e.ciudad === ciu).map(e => e.local)), v = r.locales.filter(l => ns.has(l.local) && l.lluvia.n >= CL_MIN).map(l => l.lluvia.var).sort((a, b) => a - b); return v.length ? v[Math.floor(v.length / 2)] : null; };
+    const pintar = () => { cd.innerHTML = (todas ? pr : pr.slice(0, 6)).map(p => { const h = p.dias[0], ll = p.dias.find(d => d.s === 'llu' || d.s === 'tor'), ef = efecto(p.ciudad);
+        return `<article class="cd-c" data-s="${h.s || 'nub'}"><header><div><h3>${esc(p.ciudad)}</h3><small>${num(p.locales)} ${p.locales === 1 ? 'local' : 'locales'}</small></div>${icoCielo(h.s || 'nub', 'gr')}<b>${h.tmax == null ? '—' : h.tmax + '°'}</b></header>
+          <div class="cd-d">${p.dias.slice(1, 7).map(d => `<div title="${NOM_CIELO[d.s] || ''}${d.mm >= 1 ? ', ' + num(d.mm) + ' mm' : ''}"><span>${esc(diaCorto(d.f))}</span>${icoCielo(d.s || 'nub')}<b>${d.tmax == null ? '—' : d.tmax + '°'}</b><small>${d.mm >= 1 ? num(d.mm) + ' mm' : ''}</small></div>`).join('')}</div>
+          <p>${ll ? `${ll.s === 'tor' ? 'Tormenta' : 'Lluvia'} ${ll === h ? 'hoy' : 'el ' + new Date(ll.f + 'T12:00:00').toLocaleDateString('es-AR', { weekday: 'long' })}.${ef != null && ef < -0.01 ? ` Acá, cuando llueve se vende ${pctN(ef)} menos.` : ''}` : 'Sin lluvia a la vista.'}</p></article>`; }).join('') + (pr.length > 6 ? `<button type="button" class="btn cd-mas">${todas ? 'Ver menos ciudades' : `Ver las ${num(pr.length)} ciudades`}</button>` : '');
+      const b = $('.cd-mas', cd); if (b) b.onclick = () => { todas = !todas; pintar(); }; };
+    pintar(); }
+}
+// Lluvia (cuelga desde arriba) contra venta (abajo, contra un día habitual), día por día
+function dibujarLluvia(gr, D0) {
+  const caja = $('.g-svg', gr), W = Math.max(280, Math.round(caja.clientWidth || 600)); if (gr.dataset.w === String(W)) return; gr.dataset.w = String(W);
+  const ml = 46, mr = 8, iw = W - ml - mr, D = D0.slice(-Math.max(30, Math.floor(iw / 6.5))), n = D.length, bw = iw / n, w = Math.max(2.5, Math.min(13, bw * 0.68));
+  const H = 352, y0 = 14, hl = 108, base = 228, alto = 88, mxH = Math.max(6, ...D.map(d => d[3])), mxV = Math.min(70, Math.max(20, Math.ceil(Math.max(...D.map(d => Math.abs(d[1]))) / 10) * 10));
+  const X = (i) => ml + bw * i + bw / 2; let s = '', hits = '';
+  s += `<path class="cl-techo" d="M${ml} ${y0}H${W - mr}"/>`;
+  [[mxV, '+'], [0, ''], [-mxV, '−']].forEach(([v, g]) => { const y = base - v / mxV * alto; s += `<path class="g-grid${v === 0 ? ' g-base' : ''}" d="M${ml} ${y}H${W - mr}"/><text class="g-eje" x="${ml - 8}" y="${y + 4}" text-anchor="end">${g}${Math.abs(v)}%</text>`; });
+  s += `<text class="g-eje" x="${ml - 8}" y="${y0 + 5}" text-anchor="end">0 h</text><text class="g-eje" x="${ml - 8}" y="${y0 + hl * 0.92}" text-anchor="end">${Math.round(mxH)} h</text>`;
+  let mes = '';
+  D.forEach((d, i) => {
+    const x = X(i), ll = d[2] >= 50 ? ' ll' : d[2] >= 20 ? ' lm' : '', l = d[3] / mxH * hl * 0.9, v = Math.max(-mxV, Math.min(mxV, d[1])), a = Math.abs(v) / mxV * alto;
+    if (d[3] >= 0.3) s += `<path class="cl-ll" style="--i:${i}" stroke-width="${Math.max(2, w * 0.55).toFixed(1)}" d="M${x} ${y0 + 2}V${(y0 + 3 + l).toFixed(1)}"/>`;
+    if (d[4]) s += `<path class="cl-ry" d="M${x + 2} ${y0 + 6 + l}l-6 10h5l-3 9 9-12h-5l3-7z"/>`;
+    if (a > 0.5) s += `<rect class="cl-v${ll}" x="${(x - w / 2).toFixed(1)}" y="${(v >= 0 ? base - a : base).toFixed(1)}" width="${w.toFixed(1)}" height="${a.toFixed(1)}" rx="${Math.min(3, w / 3).toFixed(1)}"/>`;
+    const m = d[0].slice(0, 7); if (m !== mes) { if (mes || +d[0].slice(8) <= 5) { if (X(i) < W - 40) s += `<text class="g-eje" x="${x}" y="${H - 14}">${esc(MESES_C[+m.slice(5) - 1])}</text>`; } mes = m; }
+    hits += `<rect class="g-hit" data-i="${i}" x="${(ml + bw * i).toFixed(1)}" y="0" width="${bw.toFixed(1)}" height="${H - 26}"/>`;
+  });
+  caja.innerHTML = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="Horas de lluvia y variación de la venta de los últimos ${n} días. En los días de lluvia la venta baja.">${s}<line class="g-cruz" x1="0" x2="0" y1="${y0}" y2="${H - 30}" visibility="hidden"/>${hits}</svg>`;
+  conectarTip(gr, caja, W, (h) => { const d = D[+h.dataset.i]; return { x: Number(h.getAttribute('x')) + bw / 2, cruz: true, html: `<b>${esc(diaCorto(d[0]))} ${esc(fechaLarga(d[0]))}</b><div>${d[3] >= 0.3 ? `${d[3].toLocaleString('es-AR')} h de lluvia${S.fs?.local ? '' : ' en promedio'}${d[4] ? ', con tormenta' : ''}` : 'Sin lluvia'}${d[5] == null ? '' : ` · ${d[5]}°`}</div><div>${pctS(d[1] / 100)} contra un día habitual</div><div>${dinero(d[6])} <small>(lo habitual: ${dinero(d[7])})</small></div>` }; });
 }
 
 async function vistaGuia(el) {
