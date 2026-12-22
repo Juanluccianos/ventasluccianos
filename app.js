@@ -1039,20 +1039,42 @@ function filtrosShares() {
   return S.fs;
 }
 const TIPOS_LOC = [['', 'Todos'], ['Propios', 'Propios'], ['Franquicias', 'Franquicias']];
-const pasaTipo = (g) => !S.fs?.tipo || g === S.fs.tipo;
+const pasaTipo = (g, local) => (!S.fs?.tipo || g === S.fs.tipo) && (!S.fs?.local || local == null || local === S.fs.local);
 function barraShares(titulo, sub) {
   const F = filtrosShares();
   return `<div class="encabezado"><div><h1>${titulo}</h1><p>${sub}</p></div></div>
     <div class="panel" style="margin-bottom:16px"><div class="filtros">
-      <div class="seg seg-f" id="sh-pre" style="margin:0">${PRESETS_SH.map(([v, x]) => `<button type="button" data-p="${v}" class="${F.preset === v ? 'on' : ''}">${x}</button>`).join('')}</div>
-      <div class="campo"><label for="sh-d">Desde</label><input type="date" id="sh-d" value="${esc(F.desde)}" required></div>
-      <div class="campo"><label for="sh-h">Hasta</label><input type="date" id="sh-h" value="${esc(F.hasta)}" required></div>
-      <div class="seg seg-f" id="sh-tipo" style="margin:0">${TIPOS_LOC.map(([v, x]) => `<button type="button" data-t="${v}" class="${(F.tipo || '') === v ? 'on' : ''}">${x}</button>`).join('')}</div>
+      <div class="sh-fila"><div class="seg seg-f" id="sh-pre" style="margin:0">${PRESETS_SH.map(([v, x]) => `<button type="button" data-p="${v}" class="${F.preset === v ? 'on' : ''}">${x}</button>`).join('')}</div></div>
+      <div class="sh-fila">
+        <div class="campo"><label for="sh-d">Desde</label><input type="date" id="sh-d" value="${esc(F.desde)}" required></div>
+        <div class="campo"><label for="sh-h">Hasta</label><input type="date" id="sh-h" value="${esc(F.hasta)}" required></div>
+        <div class="campo campo-local"><label for="sh-loc">Local</label><select id="sh-loc">${opcionesLocal()}</select></div>
+        <div class="campo"><span class="lbl-campo">Tipo de local</span><div class="seg seg-f" id="sh-tipo" style="margin:0">${TIPOS_LOC.map(([v, x]) => `<button type="button" data-t="${v}" class="${(F.tipo || '') === v ? 'on' : ''}">${x}</button>`).join('')}</div></div>
+      </div>
     </div></div>`;
 }
-function conectarBarraShares(el, repintar) {
+// Selector de local: la lista se guarda por región la primera vez que llega de cualquier pantalla de Shares
+function opcionesLocal() {
+  const ls = (S.locSh?.[S.region] || []), sel = S.fs?.local || '';
+  const grupo = (g) => { const xs = ls.filter(l => l.grupo === g); return xs.length ? `<optgroup label="${g}">${xs.map(l => `<option value="${esc(l.local)}"${l.local === sel ? ' selected' : ''}>${esc(l.local)}</option>`).join('')}</optgroup>` : ''; };
+  return `<option value="">Todos los locales</option>${sel && !ls.some(l => l.local === sel) ? `<option value="${esc(sel)}" selected>${esc(sel)}</option>` : ''}${grupo('Propios')}${grupo('Franquicias')}`;
+}
+function guardarLocalesSh(locs) {
+  if (!locs || !locs.length) return;
+  const prev = S.locSh?.[S.region] || [], m = new Map(prev.map(l => [l.local, l]));
+  locs.forEach(l => m.set(l.local, { local: l.local, grupo: l.grupo }));
+  S.locSh = { ...(S.locSh || {}), [S.region]: [...m.values()].sort((a, b) => a.local.localeCompare(b.local, 'es')) };
+  const sl = document.getElementById('sh-loc'); if (sl && sl.options.length !== S.locSh[S.region].length + 1) sl.innerHTML = opcionesLocal();
+}
+function conectarBarraShares(el, repintar, { recargarLocal = false } = {}) {
+  const sl = $('#sh-loc', el);
+  if (sl) sl.onchange = () => { S.fs = { ...S.fs, local: sl.value, tipo: sl.value ? '' : S.fs.tipo }; if (sl.value) $$('#sh-tipo button', el).forEach(x => x.classList.toggle('on', !x.dataset.t)); recargarLocal ? router() : repintar(); };
   $('#sh-pre', el).onclick = (e) => { const b = e.target.closest('[data-p]'); if (!b) return; const rg = presetRango(b.dataset.p, S.ultimo[S.region]); S.fs = { ...S.fs, preset: b.dataset.p, desde: rg[0], hasta: rg[1] }; router(); };
-  $('#sh-tipo', el).onclick = (e) => { const b = e.target.closest('[data-t]'); if (!b || b.dataset.t === (S.fs.tipo || '')) return; S.fs = { ...S.fs, tipo: b.dataset.t }; $$('#sh-tipo button', el).forEach(x => x.classList.toggle('on', x === b)); repintar(); };
+  $('#sh-tipo', el).onclick = (e) => { const b = e.target.closest('[data-t]'); if (!b || b.dataset.t === (S.fs.tipo || '')) return;
+    const habiaLocal = !!S.fs.local, g = (S.locSh?.[S.region] || []).find(l => l.local === S.fs.local)?.grupo;
+    const sacarLocal = habiaLocal && b.dataset.t && g && g !== b.dataset.t;   // el local elegido no es de ese tipo: se vuelve a "Todos los locales"
+    S.fs = { ...S.fs, tipo: b.dataset.t, local: sacarLocal ? '' : S.fs.local }; if (sacarLocal && sl) sl.value = '';
+    $$('#sh-tipo button', el).forEach(x => x.classList.toggle('on', x === b)); sacarLocal && recargarLocal ? router() : repintar(); };
   ['#sh-d', '#sh-h'].forEach(s => $(s, el).onchange = () => {
     const d = $('#sh-d', el).value, h = $('#sh-h', el).value;
     if (!d || !h) return;
@@ -1061,7 +1083,7 @@ function conectarBarraShares(el, repintar) {
     S.fs = { ...S.fs, preset: '', desde: d, hasta: h }; router();
   });
 }
-const urlSh = (ruta) => `/api/${ruta}?region=${S.region}&desde=${S.fs.desde}&hasta=${S.fs.hasta}`;
+const urlSh = (ruta) => `/api/${ruta}?region=${S.region}&desde=${S.fs.desde}&hasta=${S.fs.hasta}${ruta === 'analisis' && S.fs.local ? '&local=' + encodeURIComponent(S.fs.local) : ''}`;
 function sinShares(el, titulo) {
   el.innerHTML = `<div class="encabezado"><div><h1>${titulo}</h1><p>${esc(reg().nombre)}</p></div></div>
     <div class="panel"><div class="vacio"><span class="grande">Esta información sale de Shares</span>Estados Unidos no está en Shares: sus ventas llegan del robot de TouchBistro. Elegí otra región arriba a la derecha.</div></div>`;
@@ -1079,7 +1101,7 @@ async function vistaProductos(el) {
   let r = null;
   const pintar = () => {
     const c = $('#sh-c', el); if (!c || !r) return;
-    const locs = r.locales.filter(l => pasaTipo(l.grupo));
+    const locs = r.locales.filter(l => pasaTipo(l.grupo, l.local));
     const nada = () => ({ venta: 0, operaciones: 0, cats: Object.fromEntries(r.categorias.map(k => [k, { importe: 0, cantidad: 0 }])) });
     const sumar = (src) => locs.reduce((t, l) => { const x = src.por[l.local]; if (!x) return t; t.venta += x.venta; t.operaciones += x.operaciones; for (const k of r.categorias) { t.cats[k].importe += x.cats[k].importe; t.cats[k].cantidad += x.cats[k].cantidad; } return t; }, nada());
     const A = sumar(r.actual), B = sumar(r.anterior);
@@ -1107,6 +1129,7 @@ async function vistaProductos(el) {
   };
   conectarBarraShares(el, pintar);
   r = await api(urlSh('productos'));
+  guardarLocalesSh(r.locales);
   pintar();
 }
 
@@ -1117,7 +1140,7 @@ async function vistaCaja(el) {
   let r = null;
   const pintar = () => {
     const c = $('#sh-c', el); if (!c || !r) return;
-    const ls = r.locales.filter(l => pasaTipo(l.grupo));
+    const ls = r.locales.filter(l => pasaTipo(l.grupo, l.local));
     const t = (k) => ls.reduce((a, x) => a + (x[k] || 0), 0);
     const online = (x) => (x.efectivo_online || 0) + (x.operaciones_online || 0) + (x.mercado_pago || 0);
     const alertas = ls.flatMap(x => [...(x.alertas || []).map(a => ({ ...a, local: x.local })), ...(x.sin_cierre ? [{ tipo: 'sin', local: x.local, txt: `${x.sin_cierre} día${x.sin_cierre > 1 ? 's' : ''} sin cierre de caja en el período` }] : [])]);
@@ -1142,6 +1165,7 @@ async function vistaCaja(el) {
   };
   conectarBarraShares(el, pintar);
   r = await api(urlSh('caja'));
+  guardarLocalesSh(r.locales);
   pintar();
 }
 
@@ -1152,7 +1176,7 @@ async function vistaGastos(el) {
   let r = null;
   const pintar = () => {
     const c = $('#sh-c', el); if (!c || !r) return;
-    const G = r.gastos.detalle.filter(x => pasaTipo(x.grupo)), I = r.ingresos.detalle.filter(x => pasaTipo(x.grupo));
+    const G = r.gastos.detalle.filter(x => pasaTipo(x.grupo, x.local)), I = r.ingresos.detalle.filter(x => pasaTipo(x.grupo, x.local));
     const tot = (a) => a.reduce((s, x) => s + (x.total || 0), 0);
     const agrupar = (a, k) => { const o = {}; for (const x of a) { const y = (o[x[k]] ||= { clave: x[k], total: 0, n: 0 }); y.total += x.total || 0; y.n++; } return Object.values(o).sort((p, q) => q.total - p.total); };
     const tg = tot(G), conceptos = agrupar(G.map(x => ({ ...x, concepto: x.descripcion || 'No especificado' })), 'concepto'), porLocal = agrupar(G, 'local');
@@ -1175,6 +1199,7 @@ async function vistaGastos(el) {
   };
   conectarBarraShares(el, pintar);
   r = await api(urlSh('gastos'));
+  guardarLocalesSh(r.locales);
   pintar();
 }
 
@@ -1185,7 +1210,7 @@ async function vistaZ(el) {
   let r = null;
   const pintar = () => {
     const c = $('#sh-c', el); if (!c || !r) return;
-    const ls = r.locales.filter(l => pasaTipo(l.grupo));
+    const ls = r.locales.filter(l => pasaTipo(l.grupo, l.local));
     const t = (k) => ls.reduce((a, x) => a + (x[k] || 0), 0);
     const det = ls.flatMap(x => x.detalle.map(z => ({ ...z, local: x.local }))).sort((a, b) => b.fecha.localeCompare(a.fecha) || a.local.localeCompare(b.local, 'es'));
     c.innerHTML = `<h2 class="titular">${esc(rangoTxt(r.desde, r.hasta))}</h2>
@@ -1203,6 +1228,7 @@ async function vistaZ(el) {
   };
   conectarBarraShares(el, pintar);
   r = await api(urlSh('z'));
+  guardarLocalesSh(r.locales);
   pintar();
 }
 const fhCorta = (iso) => iso ? `${fmtF(String(iso).slice(0, 10))} ${String(iso).slice(11, 16)}`.trim() : '—';
@@ -1345,13 +1371,14 @@ async function vistaAnalisis(el) {
   const pintar = () => { const c = $('#sh-c', el); if (!c || !r) return; AN.clear(); c.innerHTML = htmlAnalisis(r); conectarAn(c); conectarTop(c); filtrarLocales(); };
   const conectarTop = (c) => { const tl = $('#an-top-loc', c); if (!tl || !r._topLoc) return; tl.innerHTML = r._topLoc(S.anCat);
     $$('.an-top button[data-cat]', c).forEach(b => b.onclick = () => { S.anCat = b.dataset.cat; $$('.an-top button[data-cat]', c).forEach(x => x.classList.toggle('on', x === b)); tl.innerHTML = r._topLoc(S.anCat); filtrarLocales(); }); };
-  conectarBarraShares(el, pintar);
+  conectarBarraShares(el, pintar, { recargarLocal: true });
   r = await api(urlSh('analisis'));
+  guardarLocalesSh(r.locales);
   pintar();
 }
 
 function htmlAnalisis(r) {
-  const locs = r.locales.filter(l => pasaTipo(l.grupo)), noms = new Set(locs.map(l => l.local));
+  const locs = r.locales.filter(l => pasaTipo(l.grupo, l.local)), noms = new Set(locs.map(l => l.local));
   const grupos = Object.keys(r.meses_grupo).filter(g => pasaTipo(g));
   const sumG = (fn) => grupos.reduce((a, g) => a + (fn(g) || 0), 0);
   const mesH = r.mes_hasta, parcial = r.hasta < finDeMesF(mesH);
@@ -1516,7 +1543,7 @@ function htmlAnalisis(r) {
       <div><h3>Categorías</h3>${rankCat.map((x, i) => `<button type="button" class="an-tf ${x.k === S.anCat ? 'on' : ''}" data-cat="${esc(x.k)}"><span class="an-pos">${i + 1}</span><b>${esc(nomCat[x.k] || x.k)}</b><span class="an-bar"><i style="width:${(x.a / rankCat[0].a * 100).toFixed(1)}%"></i></span><span class="num">${pctA(x.a / (totCA || 1), 0)}</span><span class="num">${x.b > 0 ? variacion(x.a, x.b, { chico: true }) : ''}</span></button>`).join('')}<p class="nota-tabla">% de la venta y variación contra el año anterior. Tocá una categoría para ver sus 5 locales.</p></div>
       <div id="an-top-loc"></div></div>` : '<div class="vacio">Sin datos en el período.</div>';
   r._topLoc = (k) => { const xs = P.map(z => ({ l: z.l, a: z.x.cats[k]?.i || 0, c: z.x.cats[k]?.c || 0, b: r.periodo_ant?.[z.l]?.cats?.[k]?.i || 0 })).filter(x => x.a > 0).sort((x, y) => y.a - x.a).slice(0, 5);
-    return `<h3>Top 5 locales en ${esc((nomCat[k] || k).toLowerCase())}</h3>${xs.map((x, i) => `<div class="an-tf" data-local="${esc(x.l)}" data-ir="${esc(x.l)}" role="link" tabindex="0"><span class="an-pos ${i === 0 ? 'oro' : ''}">${i + 1}</span><b>${esc(x.l)}</b><span class="an-bar"><i style="width:${(x.a / xs[0].a * 100).toFixed(1)}%"></i></span><span class="num" title="${money(x.a)}">${x.a >= 1e7 ? moneyCorto(x.a) : money(x.a)}</span><span class="num">${k === 'helados' ? kgFmt(x.c) : num(x.c) + ' u.'}</span></div>`).join('') || '<div class="vacio">Sin ventas de esta categoría.</div>'}`; };
+    return `<h3>${S.fs?.local ? esc(S.fs.local) + ': ' + esc((nomCat[k] || k).toLowerCase()) : 'Top 5 locales en ' + esc((nomCat[k] || k).toLowerCase())}</h3>${xs.map((x, i) => `<div class="an-tf" data-local="${esc(x.l)}" data-ir="${esc(x.l)}" role="link" tabindex="0"><span class="an-pos ${i === 0 ? 'oro' : ''}">${i + 1}</span><b>${esc(x.l)}</b><span class="an-bar"><i style="width:${(x.a / xs[0].a * 100).toFixed(1)}%"></i></span><span class="num" title="${money(x.a)}">${x.a >= 1e7 ? moneyCorto(x.a) : money(x.a)}</span><span class="num">${k === 'helados' ? kgFmt(x.c) : num(x.c) + ' u.'}</span></div>`).join('') || '<div class="vacio">Sin ventas de esta categoría.</div>'}`; };
 
   return `${aviso}${kpis}${destacado}
     <section class="panel an-card an-ancho" style="margin-top:16px"><div class="panel-titulo"><h2>Top 5</h2></div><div class="panel-pad"><p class="an-sub">Qué categorías mueven la venta y qué locales lideran cada una, en el período elegido.</p>${top5}</div></section>
