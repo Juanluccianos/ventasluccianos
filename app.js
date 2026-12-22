@@ -764,6 +764,7 @@ async function vistaInicio(el) {
   // 1.7.0: mientras el historial del mes no está completo, lo cargado no es el mes: sin proyección, y se dice desde qué día hay ventas
   const dia1 = t.diario.findIndex(d => (d.actual?.venta || 0) > 0) + 1, vacios = t.diario.slice(0, diaN).filter(d => !(d.actual?.venta > 0)).length;
   const parcial = (esShares() && vacios >= 3) || (t.carga && t.carga.completo_desde > mesK + '-01');
+  const enMes = parcial ? `del ${dia1} al ${diaN} de ${nomMesL}` : `en ${nomMesL}`;
   let proj = null, projComo = '';
   if (!parcial && diaN < diasMes) {
     if (completoAnt && mesAntFull > mB) { proj = mA * mesAntFull / mB; projComo = `con el ritmo que tuvo ${nomMesL} del año pasado`; }
@@ -806,7 +807,7 @@ async function vistaInicio(el) {
   const fr = [];
   const conVenta = Object.entries(ay.actual || {}).filter(([, x]) => x?.venta > 0).sort((a, b) => b[1].venta - a[1].venta);
   if (t.ayer.anterior?.venta > 0) { const v = comp(t.ayer.actual).venta / t.ayer.anterior.venta - 1; fr.push([v >= 0 ? 'sube' : 'baja', `El ${esc(diaCorto(u))} ${esc(fechaLarga(u))} se vendió <b>${money(t.ayer.actual.venta)}</b>: <b>${pctS(v)}</b> contra el mismo día del año pasado.`]); }
-  if (conVenta.length >= 3) fr.push(['estrella', `<b>${esc(conVenta[0][0])}</b> fue el local que más vendió: <b>${money(conVenta[0][1].venta)}</b> en ${num(conVenta[0][1].tickets)} tickets.`]);
+  if (conVenta.length >= 3) fr.push(['estrella', `<b>${esc(conVenta[0][0])}</b> fue el local que más vendió ese día: <b>${money(conVenta[0][1].venta)}</b> en ${num(conVenta[0][1].tickets)} tickets.`]);
   const varAy = conVenta.filter(([l]) => (ay.anterior?.[l]?.venta || 0) > 0).map(([l, x]) => ({ l, v: x.venta / ay.anterior[l].venta - 1 })).sort((a, b) => b.v - a.v);
   if (varAy.length >= 4) {
     if (varAy[0].v > 0) fr.push(['sube', `<b>${esc(varAy[0].l)}</b> fue el que más creció: <b>${pctS(varAy[0].v)}</b>.`]);
@@ -824,8 +825,8 @@ async function vistaInicio(el) {
   const caen = rk.filter(x => x.b > 0).map(x => ({ ...x, v: x.a / x.b - 1 })).filter(x => x.v < 0).sort((x, y) => x.v - y.v).slice(0, 5);
   const filaR = (x, i, conVar) => `<div class="an-tf in-tf" data-local="${esc(x.l)}" data-ir="${esc(x.l)}" role="link" tabindex="0"><span class="an-pos ${i === 0 && !conVar ? 'oro' : ''}">${i + 1}</span><b>${esc(x.l)}</b><span class="num" title="${money(x.a)}">${x.a >= 1e7 ? moneyCorto(x.a) : money(x.a)}</span><span class="num">${x.b > 0 ? variacion(x.a, x.b, { chico: true, completo: t.mes.anterior.completo }) : `<span class="var nd chico">${mB > 0 ? 'nuevo' : 'sin comparable'}</span>`}</span></div>`;
   const rankings = rk.length >= 4 ? `<div class="dos in-rk">
-      <div class="panel"><div class="panel-titulo"><h2>Los que más venden en ${esc(nomMesL)}</h2></div><div class="panel-pad">${mejores.map((x, i) => filaR(x, i)).join('')}</div></div>
-      <div class="panel"><div class="panel-titulo"><h2>Los que más caen en ${esc(nomMesL)}</h2></div><div class="panel-pad">${caen.length ? caen.map((x, i) => filaR(x, i, true)).join('') : `<div class="vacio">${mB > 0 ? 'Ningún local vende menos que el año pasado.' : 'Hace falta el año anterior para comparar.'}</div>`}</div></div></div>` : '';
+      <div class="panel"><div class="panel-titulo"><h2>Los que más venden ${esc(enMes)}</h2></div><div class="panel-pad">${mejores.map((x, i) => filaR(x, i)).join('')}</div></div>
+      <div class="panel"><div class="panel-titulo"><h2>Los que más caen ${esc(enMes)}</h2></div><div class="panel-pad">${caen.length ? caen.map((x, i) => filaR(x, i, true)).join('') : `<div class="vacio">${mB > 0 ? 'Ningún local vende menos que el año pasado.' : 'Hace falta el año anterior para comparar.'}</div>`}</div></div></div>` : '';
   // ---- Mes a mes y tabla completa (desplegable) ----
   const pm = t.meses.map(m => ({ etq: MESES_C[+m.mes.slice(5) - 1], largo: nomMes(m.mes, true) + (m.parcial ? ' (en curso)' : ''), a: m.actual, b: m.anterior, parcial: m.parcial }));
   const fuente = { ayer: t.ayer, mes: t.mes, anio: t.anio }[vista];
