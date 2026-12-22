@@ -495,7 +495,8 @@ function filtrarLocales() {
 // Una tabla con más de 15 locales queda en un recuadro con su propio desplazamiento, el encabezado fijo arriba,
 // un buscador propio y los títulos de columna para ordenar. Se aplica solo, a cualquier tabla de locales de la app.
 const TL_MIN = 16;
-const cuentaTabla = (w) => { const t = $$('tbody tr[data-local]', w), v = t.filter(x => !x.hidden).length; return v === t.length ? `${num(t.length)} locales` : `${num(v)} de ${num(t.length)} locales`; };
+const localesDe = (w) => new Set($$('tbody tr[data-local]', w).map(x => x.dataset.local)).size;   // en un detalle un local aparece en varias filas
+const cuentaTabla = (w) => { const t = $$('tbody tr[data-local]', w), v = t.filter(x => !x.hidden).length; const u = localesDe(w) < t.length ? 'registros' : 'locales'; return v === t.length ? `${num(t.length)} ${u}` : `${num(v)} de ${num(t.length)} ${u}`; };
 const valorCelda = (td) => {
   const t = (td?.textContent || '').trim();
   if (!t || /^(—|-|sin comparable|nuevo)/i.test(t)) return null;
@@ -509,7 +510,7 @@ function prepararTablasLargas(raiz) {
     const filas = $$(':scope > table > tbody > tr[data-local]', w);
     if (filas.length < TL_MIN) continue;
     w.dataset.tl = '1'; w.classList.add('tabla-larga');
-    w.insertAdjacentHTML('beforebegin', `<div class="tl-barra"><label class="tl-buscar">${ICO.search}<input type="search" placeholder="Buscar local en esta tabla" aria-label="Buscar local en esta tabla"></label><span class="tl-n">${cuentaTabla(w)}</span><span class="tl-ayuda">Tocá un título para ordenar</span></div>`);
+    w.insertAdjacentHTML('beforebegin', `<div class="tl-barra"><label class="tl-buscar" ${localesDe(w) < 2 ? 'hidden' : ''}>${ICO.search}<input type="search" placeholder="Buscar local en esta tabla" aria-label="Buscar local en esta tabla"></label><span class="tl-n">${cuentaTabla(w)}</span><span class="tl-ayuda">Tocá un título para ordenar</span></div>`);
     const inp = w.previousElementSibling.querySelector('input');
     inp.oninput = () => { w.dataset.q = inp.value.trim(); filtrarLocales(); };
     const ths = $$(':scope > table > thead th', w);
@@ -517,9 +518,9 @@ function prepararTablasLargas(raiz) {
       th.classList.add('ordenable'); th.tabIndex = 0;
       const ordenar = () => {
         const asc = th.dataset.dir === 'desc';   // primera vez: de mayor a menor (en Local, de la A a la Z)
-        const esTexto = i === 0;
+        const esTexto = !th.matches('.num, .col-part'), esFechaCol = /^\d{2}\/\d{2}\/\d{4}/.test((w.querySelector(':scope > table > tbody > tr[data-local]')?.children[i]?.textContent || '').trim());
         ths.forEach(x => { delete x.dataset.dir; x.removeAttribute('aria-sort'); });
-        const dir = esTexto ? (th.dataset.ordPrev === 'asc' ? 'desc' : 'asc') : (asc ? 'asc' : 'desc');
+        const dir = esTexto && !esFechaCol ? (th.dataset.ordPrev === 'asc' ? 'desc' : 'asc') : (asc ? 'asc' : 'desc');
         th.dataset.dir = dir; th.dataset.ordPrev = dir; th.setAttribute('aria-sort', dir === 'asc' ? 'ascending' : 'descending');
         const tb = w.querySelector(':scope > table > tbody');
         // Si la tabla tiene subtotales (propios / franquicias), se ordena dentro de cada grupo
@@ -527,7 +528,8 @@ function prepararTablasLargas(raiz) {
         for (const tr of [...tb.children]) { if (tr.dataset.local) actual.push(tr); else { tramos.push([actual, tr]); actual = []; } }
         tramos.push([actual, null]);
         const cmp = (x, y) => {
-          const a = esTexto ? (x.children[i]?.textContent || '').trim().toLowerCase() : valorCelda(x.children[i]), b = esTexto ? (y.children[i]?.textContent || '').trim().toLowerCase() : valorCelda(y.children[i]);
+          const leer = (tr) => { const t = (tr.children[i]?.textContent || '').trim(); if (esFechaCol) return t.replace(/^(\d{2})\/(\d{2})\/(\d{4})/, '$3-$2-$1'); return esTexto ? t.toLowerCase() : valorCelda(tr.children[i]); };
+          const a = leer(x), b = leer(y);
           if (a == null && b == null) return 0; if (a == null) return 1; if (b == null) return -1;
           const r = typeof a === 'number' && typeof b === 'number' ? a - b : String(a).localeCompare(String(b), 'es');
           return dir === 'asc' ? r : -r;
@@ -1174,7 +1176,12 @@ function conectarBarraShares(el, repintar, { recargarLocal = false } = {}) {
     S.fs = { ...S.fs, preset: '', desde: d, hasta: h }; router();
   });
 }
-const urlSh = (ruta) => `/api/${ruta}?region=${S.region}&desde=${S.fs.desde}&hasta=${S.fs.hasta}${ruta === 'analisis' && S.fs.local ? '&local=' + encodeURIComponent(S.fs.local) : ''}`;
+const urlSh = (ruta) => `/api/${ruta}?region=${S.region}&desde=${S.fs.desde}&hasta=${S.fs.hasta}${['analisis', 'caja', 'gastos'].includes(ruta) && S.fs.local ? '&local=' + encodeURIComponent(S.fs.local) : ''}${['caja', 'gastos'].includes(ruta) && S.fs.tipo ? '&tipo=' + encodeURIComponent(S.fs.tipo) : ''}`;
+// Caja y Gastos: al cambiar local o tipo se dibuja en el acto con lo que ya está y, por atrás, se trae el detalle completo de ese filtro
+const refiltrar = (ruta, poner, pintar) => async () => {
+  pintar(); const u = urlSh(ruta);
+  try { const r = await api(u); if (u === urlSh(ruta) && location.hash === '#/' + ruta) { poner(r); pintar(); } } catch (e) { toast(e.message, true); }
+};
 function sinShares(el, titulo) {
   el.innerHTML = `<div class="encabezado"><div><h1>${titulo}</h1><p>${esc(reg().nombre)}</p></div></div>
     <div class="panel"><div class="vacio"><span class="grande">Esta información sale de Shares</span>Estados Unidos no está en Shares: sus ventas llegan del robot de TouchBistro. Elegí otra región arriba a la derecha.</div></div>`;
@@ -1276,7 +1283,7 @@ async function vistaCaja(el) {
     const t = (k) => ls.reduce((a, x) => a + (x[k] || 0), 0);
     const online = (x) => (x.efectivo_online || 0) + (x.operaciones_online || 0) + (x.mercado_pago || 0);
     const alertas = ls.flatMap(x => [...(x.alertas || []).map(a => ({ ...a, local: x.local })), ...(x.sin_cierre ? [{ tipo: 'sin', local: x.local, txt: `${x.sin_cierre} día${x.sin_cierre > 1 ? 's' : ''} sin cierre de caja en el período` }] : [])]);
-    const movs = (r.movimientos_cf || []).filter(m => !S.fs.tipo || ls.some(x => x.local === m.local)).slice(-60).reverse();
+    const movs = (r.movimientos_cf || []).filter(m => pasaTipo(m.grupo, m.local)).reverse();
     c.innerHTML = `<h2 class="titular">${esc(rangoTxt(r.desde, r.hasta))}</h2>
       <div class="kpis">
         ${kpi('Venta bruta', money(t('venta_bruta')), `${num(t('operaciones'))} operaciones`, { clase: 'pista' })}
@@ -1291,11 +1298,11 @@ async function vistaCaja(el) {
         <tbody>${ls.map(x => `<tr data-local="${esc(x.local)}"><td class="fija"><b>${esc(x.local)}</b></td><td class="num">${num(x.dias)}</td><td class="num">${money(x.venta_bruta)}</td><td class="num">${money(x.efectivo)}</td><td class="num">${money(x.tarjeta)}</td><td class="num">${money(online(x))}</td><td class="num">${money(x.gastos)}</td><td class="num">${money(x.retiros)}</td><td class="num">${money(x.caja_fuerte)}</td><td class="num ${Math.abs(x.ajustes || 0) >= 0.01 ? 'txt-warn' : ''}">${money(x.ajustes, { dec: 2 })}</td><td class="num">${money(x.saldo_final)}</td><td class="num">${x.cf_saldo != null ? money(x.cf_saldo) : '—'}</td></tr>`).join('')}</tbody>
         <tfoot><tr><td class="fija">Total</td><td class="num"></td><td class="num">${money(t('venta_bruta'))}</td><td class="num">${money(t('efectivo'))}</td><td class="num">${money(t('tarjeta'))}</td><td class="num">${money(ls.reduce((a, x) => a + online(x), 0))}</td><td class="num">${money(t('gastos'))}</td><td class="num">${money(t('retiros'))}</td><td class="num">${money(t('caja_fuerte'))}</td><td class="num">${money(t('ajustes'), { dec: 2 })}</td><td class="num">${money(t('saldo_final'))}</td><td class="num">${money(t('cf_saldo'))}</td></tr></tfoot></table></div>
         <p class="nota-tabla">Saldo de caja: el del último cierre del período. Saldo caja fuerte: después del último movimiento del período.</p></div>
-      <div class="panel"><div class="panel-titulo"><h2>Movimientos de caja fuerte</h2><span class="muted small">los últimos ${movs.length}</span></div>${movs.length ? `<div class="tabla-wrap"><table class="t-locales t-sh"><thead><tr><th>Fecha</th><th>Local</th><th>Movimiento</th><th>Detalle</th><th class="num">Importe</th><th class="num">Saldo</th></tr></thead>
+      <div class="panel"><div class="panel-titulo"><h2>Movimientos de caja fuerte</h2><span class="muted small">${r.movimientos_total > movs.length && movs.length >= 300 ? `los últimos ${num(movs.length)} de ${num(r.movimientos_total)}` : ''}</span></div>${movs.length ? `<div class="tabla-wrap"><table class="t-locales t-sh"><thead><tr><th>Fecha</th><th>Local</th><th>Movimiento</th><th>Detalle</th><th class="num">Importe</th><th class="num">Saldo</th></tr></thead>
         <tbody>${movs.map(m => `<tr data-local="${esc(m.local || '')}"><td>${esc(fhCorta(m.fecha))}</td><td><b>${esc(m.local || '—')}</b></td><td>${m.tipo === 'EGRESO CF' ? 'Egreso' : 'Ingreso'}</td><td title="${esc(m.detalle || '')}"><span class="corta">${esc(m.detalle || '—')}</span></td><td class="num">${money(m.importe)}</td><td class="num">${money(m.saldo)}</td></tr>`).join('')}</tbody></table></div>` : '<div class="vacio">Sin movimientos en el período.</div>'}</div>`;
     filtrarLocales();
   };
-  conectarBarraShares(el, pintar);
+  conectarBarraShares(el, refiltrar('caja', (x) => { r = x; }, pintar));
   r = await api(urlSh('caja'));
   guardarLocalesSh(r.locales);
   pintar();
@@ -1310,26 +1317,30 @@ async function vistaGastos(el) {
     const c = $('#sh-c', el); if (!c || !r) return;
     const G = r.gastos.detalle.filter(x => pasaTipo(x.grupo, x.local)), I = r.ingresos.detalle.filter(x => pasaTipo(x.grupo, x.local));
     const tot = (a) => a.reduce((s, x) => s + (x.total || 0), 0);
-    const agrupar = (a, k) => { const o = {}; for (const x of a) { const y = (o[x[k]] ||= { clave: x[k], total: 0, n: 0 }); y.total += x.total || 0; y.n++; } return Object.values(o).sort((p, q) => q.total - p.total); };
-    const tg = tot(G), conceptos = agrupar(G.map(x => ({ ...x, concepto: x.descripcion || 'No especificado' })), 'concepto'), porLocal = agrupar(G, 'local');
+    const agrupar = (a, k) => { const o = {}; for (const x of a) { const y = (o[x[k]] ||= { clave: x[k], total: 0, n: 0 }); y.total += x.total || 0; y.n += x.n; } return Object.values(o).sort((p, q) => q.total - p.total); };
+    // Los totales salen del resumen de todo el período; el detalle de abajo va cortado
+    const RG = r.gastos.resumen.filter(x => pasaTipo(x.grupo, x.local)), RI = r.ingresos.resumen.filter(x => pasaTipo(x.grupo, x.local));
+    const cuantos = (a) => a.reduce((s, x) => s + x.n, 0), nG = cuantos(RG), nI = cuantos(RI);
+    const corte = (hay, total) => total > hay && hay >= 300 ? `los últimos ${num(hay)} de ${num(total)}` : '';
+    const tg = tot(RG), conceptos = agrupar(RG, 'concepto'), porLocal = agrupar(RG, 'local');
     const lista = (arr, total, conLocal) => arr.length ? `<div class="tabla-wrap"><table class="t-locales t-sh"><tbody>${arr.slice(0, 15).map(x => `<tr ${conLocal ? `data-local="${esc(x.clave)}"` : ''}><td><b>${esc(nombreLindo(x.clave))}</b></td><td class="num">${money(x.total)}</td><td class="num muted">${num(x.n)}</td><td class="col-part">${barraPart(total ? x.total / total : 0)}</td></tr>`).join('')}</tbody></table></div>` : '<div class="vacio">Sin gastos en el período.</div>';
     c.innerHTML = `<h2 class="titular">${esc(rangoTxt(r.desde, r.hasta))}</h2>
       <div class="kpis">
-        ${kpi('Gastos de caja', money(tg), `${num(G.length)} gasto${G.length === 1 ? '' : 's'}`, { clase: 'pista' })}
+        ${kpi('Gastos de caja', money(tg), `${num(nG)} gasto${nG === 1 ? '' : 's'}`, { clase: 'pista' })}
         ${kpi('Concepto principal', conceptos[0] ? esc(nombreLindo(conceptos[0].clave)) : '—', conceptos[0] ? `${money(conceptos[0].total)} · ${pct(tg ? conceptos[0].total / tg : 0)}` : '')}
-        ${kpi('Ingresos de caja', money(tot(I)), `${num(I.length)} ingreso${I.length === 1 ? '' : 's'}`)}
+        ${kpi('Ingresos de caja', money(tot(RI)), `${num(nI)} ingreso${nI === 1 ? '' : 's'}`)}
       </div>
       <div class="dos">
         <div class="panel"><div class="panel-titulo"><h2>Gastos por concepto</h2></div>${lista(conceptos, tg, false)}</div>
         <div class="panel"><div class="panel-titulo"><h2>Gastos por local</h2></div>${lista(porLocal, tg, true)}</div>
       </div>
-      <div class="panel" style="margin-top:16px"><div class="panel-titulo"><h2>Detalle de gastos</h2><span class="muted small">${G.length > 300 ? 'los últimos 300' : ''}</span></div>${G.length ? `<div class="tabla-wrap"><table class="t-locales t-sh"><thead><tr><th>Fecha</th><th>Local</th><th>Concepto</th><th>Detalle</th><th class="num">Importe</th></tr></thead>
+      <div class="panel" style="margin-top:16px"><div class="panel-titulo"><h2>Detalle de gastos</h2><span class="muted small">${corte(G.length, nG)}</span></div>${G.length ? `<div class="tabla-wrap"><table class="t-locales t-sh"><thead><tr><th>Fecha</th><th>Local</th><th>Concepto</th><th>Detalle</th><th class="num">Importe</th></tr></thead>
         <tbody>${G.slice(0, 300).map(x => `<tr data-local="${esc(x.local)}"><td>${esc(fhCorta(x.fecha))}</td><td><b>${esc(x.local)}</b></td><td>${esc(nombreLindo(x.descripcion || 'No especificado'))}</td><td title="${esc(x.detalle || '')}"><span class="corta">${esc(x.detalle || '—')}</span></td><td class="num">${money(x.total, { dec: 2 })}</td></tr>`).join('')}</tbody></table></div>` : '<div class="vacio">Sin gastos en el período.</div>'}</div>
-      <div class="panel" style="margin-top:16px"><div class="panel-titulo"><h2>Ingresos de caja</h2></div>${I.length ? `<div class="tabla-wrap"><table class="t-locales t-sh"><thead><tr><th>Fecha</th><th>Local</th><th>Cajero</th><th>Detalle</th><th class="num">Importe</th></tr></thead>
+      <div class="panel" style="margin-top:16px"><div class="panel-titulo"><h2>Ingresos de caja</h2><span class="muted small">${corte(I.length, nI)}</span></div>${I.length ? `<div class="tabla-wrap"><table class="t-locales t-sh"><thead><tr><th>Fecha</th><th>Local</th><th>Cajero</th><th>Detalle</th><th class="num">Importe</th></tr></thead>
         <tbody>${I.slice(0, 300).map(x => `<tr data-local="${esc(x.local)}"><td>${esc(fhCorta(x.fecha))}</td><td><b>${esc(x.local)}</b></td><td>${esc(x.cajero || '—')}</td><td title="${esc(x.detalle || '')}"><span class="corta">${esc(x.detalle || '—')}</span></td><td class="num">${money(x.total, { dec: 2 })}</td></tr>`).join('')}</tbody></table></div>` : '<div class="vacio">Sin ingresos de caja en el período.</div>'}</div>`;
     filtrarLocales();
   };
-  conectarBarraShares(el, pintar);
+  conectarBarraShares(el, refiltrar('gastos', (x) => { r = x; }, pintar));
   r = await api(urlSh('gastos'));
   guardarLocalesSh(r.locales);
   pintar();

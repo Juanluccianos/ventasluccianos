@@ -1111,7 +1111,7 @@ html, body { touch-action: manipulation; }
 /* ---------- 1.2.2: tablas largas (muchos locales) y encabezados ----------
    Con más de 15 locales la tabla va en su recuadro, con encabezado fijo adentro, buscador propio y columnas ordenables.
    Arreglo: en las tablas de Shares el recuadro tenía su propio desplazamiento y el encabezado se corría hacia abajo. */
-.tabla-wrap:has(> .t-sh):not(.tabla-larga):not(.tabla-mm) > table > thead th { position: static !important; box-shadow: none; }
+.tabla-wrap:has(> .t-sh):not(.tabla-larga) > table > thead th, .tabla-wrap.tabla-mm > table > thead th { top: 0 !important; }
 .tabla-wrap.tabla-larga { max-height: min(620px, 70vh); overflow: auto !important; overscroll-behavior: contain; }
 .tabla-wrap.tabla-larga > table > thead th { position: sticky !important; top: 0 !important; z-index: 3; box-shadow: inset 0 -1px 0 var(--line); }
 .tabla-wrap.tabla-larga > table > tfoot td { position: sticky; bottom: 0; z-index: 2; }
@@ -1343,3 +1343,4 @@ html, body { touch-action: manipulation; }
 @media (min-width: 701px) and (max-width: 1160px) { .lim-a { display: none; } .lim-b:not([hidden]) { display: inline-flex; } }
 @media (max-width: 860px) { .cb-l { max-height: 260px; } .cb-o { min-height: 42px; } }
 @media (max-width: 700px) { .sh-fila:first-child { gap: 6px; } #sh-pre { display: contents; } }
+.tl-buscar[hidden] { display: none; }
