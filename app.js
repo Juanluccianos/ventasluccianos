@@ -1261,18 +1261,29 @@ function dibujarAn(gr) {
   if (cfg.tipo === 'puntos') {
     const P = cfg.puntos; if (!P.length) { caja.innerHTML = '<div class="vacio">Sin datos en el período.</div>'; return; }
     const xs = P.map(p => p.x), ys = P.map(p => p.y);
-    const x0 = Math.max(0, Math.min(...xs) * 0.85), x1 = Math.max(...xs) * 1.06, y0 = Math.min(...ys) * 0.9, y1 = Math.max(...ys) * 1.06;
-    const X = (v) => ml + iw * (v - x0) / (x1 - x0), Y = (v) => mt + ih * (1 - (v - y0) / (y1 - y0));
+    // Escala sin extremos: se toma del 3% al 97% de los locales; los que quedan afuera se dibujan en el borde, con un triángulo
+    const q = (arr, p) => { const a = [...arr].sort((m, n) => m - n); return a[Math.min(a.length - 1, Math.max(0, Math.round(p * (a.length - 1))))]; };
+    const rx = [q(xs, 0.03), q(xs, 0.97)], ry = [q(ys, 0.03), q(ys, 0.97)];
+    const padX = (rx[1] - rx[0]) * 0.08 || 1, padY = (ry[1] - ry[0]) * 0.1 || 1;
+    const x0 = Math.max(0, rx[0] - padX), x1 = rx[1] + padX, y0 = Math.max(0, ry[0] - padY), y1 = ry[1] + padY;
+    const X = (v) => ml + iw * (Math.min(x1, Math.max(x0, v)) - x0) / (x1 - x0), Y = (v) => mt + ih * (1 - (Math.min(y1, Math.max(y0, v)) - y0) / (y1 - y0));
+    const fuera = (p) => p.x > x1 || p.x < x0 || p.y > y1 || p.y < y0;
     const py = pasoLindo(y1 - y0); for (let v = Math.ceil(y0 / py) * py; v <= y1; v += py) s += `<line class="g-grid" x1="${ml}" x2="${W - mr}" y1="${Y(v)}" y2="${Y(v)}"/><text class="g-eje" x="${ml - 8}" y="${Y(v) + 4}" text-anchor="end">${esc(fy(v))}</text>`;
     const px = pasoLindo(x1 - x0); for (let v = Math.ceil(x0 / px) * px; v <= x1; v += px) s += `<text class="g-eje" x="${X(v)}" y="${H - mb + 16}" text-anchor="middle">${esc(cfg.fmtX(v))}</text>`;
     if (cfg.ejeX) s += `<text class="g-eje" x="${ml + iw / 2}" y="${H - 6}" text-anchor="middle">${esc(cfg.ejeX)}</text>`;
     if (cfg.refX != null) s += `<line class="g-ref" x1="${X(cfg.refX)}" x2="${X(cfg.refX)}" y1="${mt}" y2="${mt + ih}"/>`;
-    if (cfg.refY != null) s += `<line class="g-ref" x1="${ml}" x2="${W - mr}" y1="${Y(cfg.refY)}" y2="${Y(cfg.refY)}"/><text class="g-eje" x="${W - mr}" y="${Y(cfg.refY) - 5}" text-anchor="end">${esc(cfg.refYTxt || '')}</text>`;
+    if (cfg.refY != null) s += `<line class="g-ref" x1="${ml}" x2="${W - mr}" y1="${Y(cfg.refY)}" y2="${Y(cfg.refY)}"/>`;
     P.forEach((p, i) => {
       const cx = X(p.x), cy = Y(p.y);
-      s += p.forma === 'cuad' ? `<rect class="g-pt ${p.c}" x="${cx - 4.5}" y="${cy - 4.5}" width="9" height="9" rx="1.5"/>` : `<circle class="g-pt ${p.c}" cx="${cx}" cy="${cy}" r="5"/>`;
+      s += fuera(p) ? `<path class="g-pt ${p.c}" d="M${cx},${cy - 6} L${cx + 6},${cy + 5} L${cx - 6},${cy + 5} Z"/>`
+        : p.forma === 'cuad' ? `<rect class="g-pt ${p.c}" x="${cx - 4.5}" y="${cy - 4.5}" width="9" height="9" rx="1.5"/>` : `<circle class="g-pt ${p.c}" cx="${cx}" cy="${cy}" r="5"/>`;
       hits += `<circle class="g-hit" data-i="${i}" cx="${cx}" cy="${cy}" r="11"${p.ir ? ` data-ir="${esc(p.ir)}"` : ''}/>`;
     });
+    // Cuadrantes: qué significa cada zona
+    const cuad = cfg.cuadrantes; if (cuad && cfg.refX != null && cfg.refY != null) {
+      const xr = X(cfg.refX), yr = Y(cfg.refY);
+      s += `<text class="g-cuad" x="${ml + 6}" y="${mt + 12}">${esc(cuad[0])}</text><text class="g-cuad" x="${W - mr - 4}" y="${mt + 12}" text-anchor="end">${esc(cuad[1])}</text>`
+        + `<text class="g-cuad" x="${ml + 6}" y="${mt + ih - 6}">${esc(cuad[2])}</text><text class="g-cuad" x="${W - mr - 4}" y="${mt + ih - 6}" text-anchor="end">${esc(cuad[3])}</text>`; }
     caja.innerHTML = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(cfg.aria || '')}">${s}${hits}</svg>`;
     conectarTip(gr, caja, W, (h) => ({ x: Number(h.getAttribute('cx')), html: cfg.tip(Number(h.dataset.i)) }));
     return;
@@ -1400,7 +1411,7 @@ function htmlAnalisis(r) {
     return `<div class="hm-f"${extra}><b title="${esc(nombre)}">${esc(nombre)}</b>${prom.map((v, j) => { if (v == null || !mx) return '<span class="hm-c vacia">—</span>'; const p = v / mx, k = Math.min(4, Math.floor(p * 5 - 0.0001));
       return `<span class="hm-c n${k}" title="${esc(nombre)} · ${DSEM[j]}: promedio ${money(v)} por día (${Math.round(p * 100)}% del mejor día)">${Math.round(p * 100)}</span>`; }).join('')}</div>`; };
   const tot4 = Array.from({ length: 7 }, (_, w) => P.reduce((a, z) => { const x = r.dias_semana[z.l]?.[w]; return x ? { d: Math.max(a.d, x.d), v: a.v + x.v } : a; }, { d: 0, v: 0 }));
-  const g4 = P.length ? `<div class="hm"><div class="hm-f hm-cab"><b></b>${DSEM.map(d => `<span>${d}</span>`).join('')}</div>${fila4('Total', tot4, ' style="font-weight:600"')}
+  const g4 = P.length ? `<div class="hm"><div class="hm-f hm-cab"><b></b>${DSEM.map(d => `<span>${d}</span>`).join('')}</div><div class="an-tot">${fila4('Total de la red', tot4)}</div>
       <div class="hm-cuerpo">${P.map(z => fila4(z.l, r.dias_semana[z.l] || [], ` data-local="${esc(z.l)}"`)).join('')}</div></div>
       <div class="hm-esc"><span>Menos</span>${[0, 1, 2, 3, 4].map(k => `<i class="hm-c n${k}"></i>`).join('')}<span>Más</span><small>Cada número es la venta promedio de ese día, en % del mejor día del local.</small></div>` : '<div class="vacio">Sin datos en el período.</div>';
 
@@ -1409,22 +1420,27 @@ function htmlAnalisis(r) {
   const mix = (cats) => { const t = Object.values(cats).reduce((a, x) => a + x.i, 0) || 1; const p = CAT5.map(([k]) => (cats[k]?.i || 0) / t); return [...p, Math.max(0, 1 - p.reduce((a, b) => a + b, 0))]; };
   const catsTot = {}; P.forEach(z => Object.entries(z.x.cats).forEach(([k, v]) => { (catsTot[k] ||= { i: 0 }).i += v.i; }));
   const fila5 = (nombre, cats, extra = '') => { const m = mix(cats), nm = [...CAT5.map(c => c[1]), 'Resto']; return `<div class="mx-f"${extra}><b title="${esc(nombre)}">${esc(nombre)}</b><div class="mx-b" title="${esc(nombre)}: ${m.map((v, i) => nm[i] + ' ' + pctA(v, 0)).join(' · ')}">${m.map((v, i) => v > 0.004 ? `<span class="${['s1', 's2', 's3', 's4'][i]}" style="width:${(v * 100).toFixed(2)}%"></span>` : '').join('')}</div><span class="mx-p">${pctA(m[0], 0)}</span></div>`; };
-  const g5 = P.length ? ley([...CAT5.map(c => [c[2], c[1]]), ['s4', 'Resto (conitos, chocolates, frascos, varios)']]) + `<div class="mx">${fila5('Total', catsTot, ' style="font-weight:600"')}<div class="mx-cuerpo">${[...P].sort((a, b) => mix(b.x.cats)[0] - mix(a.x.cats)[0]).map(z => fila5(z.l, z.x.cats, ` data-local="${esc(z.l)}"`)).join('')}</div></div><p class="nota-tabla">Ordenado por participación del helado. El % de la derecha es el helado.</p>` : '<div class="vacio">Sin datos en el período.</div>';
+  const g5 = P.length ? ley([...CAT5.map(c => [c[2], c[1]]), ['s4', 'Resto (conitos, chocolates, frascos, varios)']]) + `<div class="mx"><div class="an-tot">${fila5('Total de la red', catsTot)}</div><div class="mx-cuerpo">${[...P].sort((a, b) => mix(b.x.cats)[0] - mix(a.x.cats)[0]).map(z => fila5(z.l, z.x.cats, ` data-local="${esc(z.l)}"`)).join('')}</div></div><p class="nota-tabla">Ordenado por participación del helado. El % de la derecha es el helado.</p>` : '<div class="vacio">Sin datos en el período.</div>';
 
+  // Locales con muy pocos tickets (menos del 10% de la mediana: tienda online, foodtruck, local que abrió hace días)
+  // no entran en 6 y 7: un promedio sobre pocos tickets da cualquier cosa y aplasta al resto del gráfico
+  const medOps = (() => { const a = P.map(z => z.x.o).filter(v => v > 0).sort((m, n) => m - n); return a.length ? a[Math.floor(a.length / 2)] : 0; })();
+  const pocos = P.filter(z => z.x.o > 0 && z.x.o < medOps * 0.1), esPoco = new Set(pocos.map(z => z.l));
+  const notaPocos = pocos.length ? `<p class="nota-tabla">No se muestran por tener muy pocos tickets en el período: ${esc(pocos.map(z => z.l).join(', '))}.</p>` : '';
   // 6) Kilos por ticket
-  const K6 = P.filter(z => z.x.o > 0 && z.x.cats.helados?.c > 0).map(z => ({ l: z.l, k: z.x.cats.helados.c / z.x.o })).sort((a, b) => b.k - a.k);
+  const K6 = P.filter(z => z.x.o > 0 && !esPoco.has(z.l) && z.x.cats.helados?.c > 0).map(z => ({ l: z.l, k: z.x.cats.helados.c / z.x.o })).sort((a, b) => b.k - a.k);
   const prom6 = K6.length ? P.reduce((a, z) => a + (z.x.cats.helados?.c || 0), 0) / P.reduce((a, z) => a + (z.x.o || 0), 0) : 0, mx6 = Math.max(...K6.map(x => x.k), 0.01) * 1.05;
-  const g6 = K6.length ? ley([['s1', 'Kilos por ticket'], ['s2', '15% o más arriba del promedio'], ['ref', `Promedio de la red: ${kg2(prom6)} kg`]]) + `<div class="kt"><div class="kt-cuerpo">${K6.map(x => `<div class="kt-f" data-local="${esc(x.l)}" data-ir="${esc(x.l)}"><b title="${esc(x.l)}">${esc(x.l)}</b><div class="kt-pista"><i class="${x.k >= prom6 * 1.15 ? 's2' : 's1'}" style="width:${(x.k / mx6 * 100).toFixed(2)}%"></i><em style="left:${(prom6 / mx6 * 100).toFixed(2)}%"></em></div><span>${kg2(x.k)} kg</span></div>`).join('')}</div></div>` : '<div class="vacio">Sin datos de helado en el período.</div>';
+  const g6 = K6.length ? ley([['s1', 'Kilos por ticket'], ['s2', '15% o más arriba del promedio'], ['ref', `Promedio de la red: ${kg2(prom6)} kg`]]) + `<div class="kt"><div class="kt-cuerpo">${K6.map(x => `<div class="kt-f" data-local="${esc(x.l)}" data-ir="${esc(x.l)}"><b title="${esc(x.l)}">${esc(x.l)}</b><div class="kt-pista"><i class="${x.k >= prom6 * 1.15 ? 's2' : 's1'}" style="width:${(x.k / mx6 * 100).toFixed(2)}%"></i><em style="left:${(prom6 / mx6 * 100).toFixed(2)}%"></em></div><span>${kg2(x.k)} kg</span></div>`).join('')}</div></div>${notaPocos}` : '<div class="vacio">Sin datos de helado en el período.</div>';
 
   // 7) Ticket contra clientes
-  const P7 = P.filter(z => z.x.o > 0);
+  const P7 = P.filter(z => z.x.o > 0 && !esPoco.has(z.l));
   const tkProm = totP / (P7.reduce((a, z) => a + z.x.o, 0) || 1), opProm = P7.reduce((a, z) => a + z.x.o, 0) / (P7.length || 1);
   const g7 = P7.length ? grafAn({ tipo: 'puntos', alto: 280, ejeX: 'Clientes (tickets) en el período', fmtX: (v) => num(v), fmtY: (v) => money(v), ml: 76,
-    refX: opProm, refY: tkProm, refYTxt: 'Ticket promedio',
-    ley: [['s1', 'Propios'], ['s2 cuad', 'Franquicias'], ['ref', 'Promedios']],
+    refX: opProm, refY: tkProm, cuadrantes: ['Poca gente, ticket alto', 'Mucha gente, ticket alto', 'Poca gente, ticket bajo', 'Mucha gente, ticket bajo'],
+    ley: [['s1', 'Propios'], ['s2 cuad', 'Franquicias'], ['ref', 'Promedio de la red'], ['tri', 'Fuera de escala (pasá el mouse)']],
     puntos: P7.map(z => ({ x: z.x.o, y: z.x.v / z.x.o, c: z.g === 'Propios' ? 's1' : 's2', forma: z.g === 'Propios' ? '' : 'cuad', ir: z.l })),
     aria: `${P7.length} locales: clientes contra ticket promedio.`,
-    tip: (i) => { const z = P7[i]; return `<b>${esc(z.l)}</b><div>${num(z.x.o)} tickets</div><div>Ticket promedio ${money(z.x.v / z.x.o)}</div><div><small>Venta ${money(z.x.v)} · tocá para ver la ficha</small></div>`; } }) : '<div class="vacio">Sin datos en el período.</div>';
+    tip: (i) => { const z = P7[i]; return `<b>${esc(z.l)}</b><div>${num(z.x.o)} tickets</div><div>Ticket promedio ${money(z.x.v / z.x.o)}</div><div><small>Venta ${money(z.x.v)} · tocá para ver la ficha</small></div>`; } }) + notaPocos : '<div class="vacio">Sin datos en el período.</div>';
 
   // 8) Concentración
   let acc = 0; const cum = P.map(z => (acc += z.x.v) / (totP || 1));
