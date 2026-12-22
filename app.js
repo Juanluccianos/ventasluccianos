@@ -1342,7 +1342,9 @@ async function vistaAnalisis(el) {
   if (!esShares()) return sinShares(el, 'Análisis');
   el.innerHTML = barraShares('Análisis', `La información de Shares en gráficos${notaIva()}. Pasá el mouse (o tocá) sobre un gráfico para ver el detalle.`) + '<div id="sh-c"><div class="vacio"><span class="cargando"></span></div></div>';
   let r = null;
-  const pintar = () => { const c = $('#sh-c', el); if (!c || !r) return; AN.clear(); c.innerHTML = htmlAnalisis(r); conectarAn(c); filtrarLocales(); };
+  const pintar = () => { const c = $('#sh-c', el); if (!c || !r) return; AN.clear(); c.innerHTML = htmlAnalisis(r); conectarAn(c); conectarTop(c); filtrarLocales(); };
+  const conectarTop = (c) => { const tl = $('#an-top-loc', c); if (!tl || !r._topLoc) return; tl.innerHTML = r._topLoc(S.anCat);
+    $$('.an-top button[data-cat]', c).forEach(b => b.onclick = () => { S.anCat = b.dataset.cat; $$('.an-top button[data-cat]', c).forEach(x => x.classList.toggle('on', x === b)); tl.innerHTML = r._topLoc(S.anCat); filtrarLocales(); }); };
   conectarBarraShares(el, pintar);
   r = await api(urlSh('analisis'));
   pintar();
@@ -1459,8 +1461,65 @@ function htmlAnalisis(r) {
     tip: (i) => c9[i][0] == null ? '' : `<b>${esc(nomMes(ult12[i], true))}</b>${NOM9.map((t, j) => `<div><i class="lz ${['s1', 's2', 's3', 's4', 'sg'][j]}"></i>${t}: ${pctA(c9[i][j])}</div>`).join('')}` })
     + (mpCero ? '<p class="nota-tabla">Mercado Pago figura en 0 porque Shares todavía no lo informa (consulta hecha a Shares).</p>' : '');
 
-  const card = (n, t, sub, body, ancho) => `<section class="panel an-card${ancho ? ' an-ancho' : ''}"><div class="panel-titulo"><h2><span class="an-n">${n}</span>${t}</h2></div><div class="panel-pad"><p class="an-sub">${sub}</p>${body}</div></section>`;
-  return `${aviso}
+  const card = (n, t, sub, body, ancho) => `<section class="panel an-card${ancho ? ' an-ancho' : ''}"><div class="panel-titulo"><h2>${t}</h2></div><div class="panel-pad"><p class="an-sub">${sub}</p>${body}</div></section>`;
+
+  // ---- 1.3.2: indicadores con minigráfico, "Lo destacado" en frases y Top 5 ----
+  const PA = locs.map(l => ({ l: l.local, x: r.periodo_ant?.[l.local] })).filter(z => z.x && z.x.v > 0);
+  const sumP = (arr, fn) => arr.reduce((a, z) => a + (fn(z.x) || 0), 0);
+  const A0 = { v: totP, o: sumP(P, x => x.o), kg: sumP(P, x => x.cats.helados?.c) }, B0 = { v: sumP(PA, x => x.v), o: sumP(PA, x => x.o), kg: sumP(PA, x => x.cats.helados?.c) };
+  const fechas = (d, h) => { const out = []; for (let f = d; f <= h; f = sumarDiasF(f, 1)) out.push(f); return out; };
+  const fA = fechas(r.desde, r.hasta), fB = fechas(r.desde_ant || r.desde, r.hasta_ant || r.hasta);
+  const DG = (f, k) => grupos.reduce((a, g) => a + (r.diario?.[g]?.[f]?.[k] || 0), 0);
+  const serie = (fs, fn) => fs.map(f => { const v = fn(f); return v > 0 ? v : null; });
+  const mini = (a, b) => { const vals = [...a, ...b].filter(v => v != null); if (vals.length < 2) return ''; const mx = Math.max(...vals), mn = Math.min(...vals, 0), n = Math.max(a.length, b.length);
+    const pts = (arr) => arr.map((v, i) => v == null ? null : `${(i / Math.max(1, n - 1) * 100).toFixed(2)},${(30 - (v - mn) / ((mx - mn) || 1) * 26).toFixed(2)}`).filter(Boolean).join(' ');
+    return `<svg class="an-mini" viewBox="0 0 100 32" preserveAspectRatio="none" aria-hidden="true">${b.some(v => v != null) ? `<polyline class="ant" points="${pts(b)}"/>` : ''}<polyline points="${pts(a)}"/></svg>`; };
+  const kpiA = (et, val, a, b, serA, serB, ayuda) => `<div class="an-kpi"><small>${et}</small><strong>${val}</strong><div class="an-kpi-v">${b > 0 ? variacion(a, b, { chico: true }) + ' <span>vs. año anterior</span>' : '<span>sin comparable</span>'}</div>${mini(serA, serB)}${ayuda ? `<em>${ayuda}</em>` : ''}</div>`;
+  const tk = (x) => x.o ? x.v / x.o : null;
+  const kpis = P.length ? `<div class="an-kpis">
+      ${kpiA('Venta', A0.v >= 1e8 ? `<span title="${money(A0.v)}">${moneyCorto(A0.v)}</span>` : money(A0.v), A0.v, B0.v, serie(fA, f => DG(f, 'v')), serie(fB, f => DG(f, 'v')))}
+      ${kpiA('Tickets', num(A0.o), A0.o, B0.o, serie(fA, f => DG(f, 'o')), serie(fB, f => DG(f, 'o')))}
+      ${kpiA('Ticket promedio', money(tk(A0), { dec: 0 }), tk(A0), tk(B0), serie(fA, f => DG(f, 'o') ? DG(f, 'v') / DG(f, 'o') : null), serie(fB, f => DG(f, 'o') ? DG(f, 'v') / DG(f, 'o') : null))}
+      ${kpiA('Helado vendido', kgFmt(A0.kg), A0.kg, B0.kg, serie(fA, f => DG(f, 'kg')), serie(fB, f => DG(f, 'kg')))}
+    </div><p class="an-kpi-pie">Línea punteada: mismas fechas del año anterior (${esc(rangoTxt(r.desde_ant || r.desde, r.hasta_ant || r.hasta))}).</p>` : '';
+
+  // Lo destacado: frases armadas con los datos del período
+  const fr = [];
+  const NDIA = ['lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado', 'domingo'];
+  const promDia = Array.from({ length: 7 }, (_, j) => { const x = tot4[(j + 1) % 7]; return x && x.d ? x.v / x.d : null; });
+  const dOk = promDia.map((v, j) => [v, j]).filter(([v]) => v);
+  if (dOk.length >= 5 && fA.length >= 7) { const mx = dOk.reduce((a, b) => b[0] > a[0] ? b : a), mn = dOk.reduce((a, b) => b[0] < a[0] ? b : a);
+    fr.push(['calendar', `El mejor día es el <b>${NDIA[mx[1]]}</b>: vende <b>${(mx[0] / mn[0]).toLocaleString('es-AR', { maximumFractionDigits: 1 })} veces</b> lo que el ${NDIA[mn[1]]}, el día más flojo.`]); }
+  const crec = P.filter(z => !esPoco.has(z.l)).map(z => { const b = r.periodo_ant?.[z.l]; return b && b.v > 0 && b.d >= z.x.d * 0.8 ? { l: z.l, v: z.x.v / b.v - 1 } : null; }).filter(Boolean).sort((a, b) => b.v - a.v);
+  if (crec.length >= 3) {
+    fr.push(['sube', `<b>${esc(crec[0].l)}</b> es el local que más creció: <b>${pctS(crec[0].v)}</b> contra las mismas fechas del año anterior.`]);
+    const ult = crec[crec.length - 1]; if (ult.v < 0) fr.push(['baja', `<b>${esc(ult.l)}</b> es el que más cayó: <b>${pctS(ult.v)}</b>.`]);
+    const subenN = crec.filter(x => x.v > 0).length; fr.push(['local', `<b>${num(subenN)} de ${num(crec.length)}</b> locales comparables venden más que el año pasado.`]);
+  }
+  const misA = P.reduce((a, z) => { const b = r.periodo_ant?.[z.l]; return b && b.v > 0 && b.d >= z.x.d * 0.8 ? { a: a.a + z.x.v, b: a.b + b.v } : a; }, { a: 0, b: 0 });
+  if (misA.b > 0 && B0.v > 0) fr.push(['chart', `Con los <b>mismos locales</b> la venta ${misA.a >= misA.b ? 'creció' : 'bajó'} <b>${pctS(misA.a / misA.b - 1)}</b>; contando las aperturas, <b>${pctS(A0.v / B0.v - 1)}</b>.`]);
+  if (B0.o > 0 && tk(B0)) { const vt = tk(A0) / tk(B0) - 1, vo = A0.o / B0.o - 1; fr.push(['recibo', `El ticket promedio ${vt >= 0 ? 'subió' : 'bajó'} <b>${pctS(vt)}</b> y la cantidad de tickets ${vo >= 0 ? 'subió' : 'bajó'} <b>${pctS(vo)}</b>.`]); }
+  if (B0.kg > 0 && A0.kg > 0) { const pk = (A0.v ? catsTot.helados?.i / A0.kg : 0); const ant = PA.reduce((a, z) => a + (z.x.cats.helados?.i || 0), 0) / B0.kg; if (pk && ant) fr.push(['helado', `El kilo de helado se vendió a <b>${money(pk)}</b> en promedio (${pctS(pk / ant - 1)} contra el año anterior) y se vendieron <b>${pctS(A0.kg / B0.kg - 1)}</b> kilos.`]); }
+  if (K6.length >= 5) { const arriba = K6.filter(x => x.k >= prom6 * 1.15).length; if (arriba) fr.push(['helado', `<b>${num(arriba)} locales</b> sirven 15% o más de helado por ticket que el promedio de la red (${kg2(prom6)} kg).`]); }
+  const catsAnt = {}; PA.forEach(z => Object.entries(z.x.cats).forEach(([k, v]) => { (catsAnt[k] ||= { i: 0 }).i += v.i; }));
+  const totCA = Object.values(catsTot).reduce((a, x) => a + x.i, 0), totCB = Object.values(catsAnt).reduce((a, x) => a + x.i, 0);
+  if (totCA > 0 && totCB > 0) { const cam = r.categorias.filter(k => k !== 'helados').map(k => ({ k, a: (catsTot[k]?.i || 0) / totCA, b: (catsAnt[k]?.i || 0) / totCB })).filter(x => x.b > 0.005).sort((x, y) => Math.abs(y.a - y.b) - Math.abs(x.a - x.b))[0];
+    if (cam && Math.abs(cam.a - cam.b) >= 0.005) fr.push(['producto', `<b>${esc(nomCat[cam.k] || cam.k)}</b> ${cam.a > cam.b ? 'gana' : 'pierde'} lugar: pasó de ${pctA(cam.b)} a <b>${pctA(cam.a)}</b> de la venta.`]); }
+  if (P.length >= 15) fr.push(['estrella', `Los <b>10 locales</b> que más venden hacen el <b>${pctA(cum[9], 0)}</b> de la venta de la red.`]);
+  const ICF = { calendar: ICO.calendar, sube: '▲', baja: '▼', local: ICO.home, chart: ICO.chart, recibo: ICO.recibo, helado: ICO.helado, producto: ICO.helado, estrella: ICO.analisis };
+  const destacado = fr.length ? `<section class="panel an-dest"><div class="panel-titulo"><h2>Lo destacado del período</h2><span class="tag-sec">${esc(rangoTxt(r.desde, r.hasta))}</span></div><div class="panel-pad"><ul>${fr.map(([i, t]) => `<li><span class="an-ic ${i === 'sube' ? 'pos' : i === 'baja' ? 'neg' : ''}">${ICF[i] || ''}</span><span>${t}</span></li>`).join('')}</ul></div></section>` : '';
+
+  // Top 5: categorías y, por categoría, los 5 locales que más venden
+  const rankCat = r.categorias.map(k => ({ k, a: catsTot[k]?.i || 0, b: catsAnt[k]?.i || 0 })).filter(x => x.a > 0).sort((x, y) => y.a - x.a);
+  S.anCat = rankCat.some(x => x.k === S.anCat) ? S.anCat : (rankCat[0]?.k || 'helados');
+  const top5 = rankCat.length ? `<div class="an-top">
+      <div><h3>Categorías</h3>${rankCat.map((x, i) => `<button type="button" class="an-tf ${x.k === S.anCat ? 'on' : ''}" data-cat="${esc(x.k)}"><span class="an-pos">${i + 1}</span><b>${esc(nomCat[x.k] || x.k)}</b><span class="an-bar"><i style="width:${(x.a / rankCat[0].a * 100).toFixed(1)}%"></i></span><span class="num">${pctA(x.a / (totCA || 1), 0)}</span><span class="num">${x.b > 0 ? variacion(x.a, x.b, { chico: true }) : ''}</span></button>`).join('')}<p class="nota-tabla">% de la venta y variación contra el año anterior. Tocá una categoría para ver sus 5 locales.</p></div>
+      <div id="an-top-loc"></div></div>` : '<div class="vacio">Sin datos en el período.</div>';
+  r._topLoc = (k) => { const xs = P.map(z => ({ l: z.l, a: z.x.cats[k]?.i || 0, c: z.x.cats[k]?.c || 0, b: r.periodo_ant?.[z.l]?.cats?.[k]?.i || 0 })).filter(x => x.a > 0).sort((x, y) => y.a - x.a).slice(0, 5);
+    return `<h3>Top 5 locales en ${esc((nomCat[k] || k).toLowerCase())}</h3>${xs.map((x, i) => `<div class="an-tf" data-local="${esc(x.l)}" data-ir="${esc(x.l)}" role="link" tabindex="0"><span class="an-pos ${i === 0 ? 'oro' : ''}">${i + 1}</span><b>${esc(x.l)}</b><span class="an-bar"><i style="width:${(x.a / xs[0].a * 100).toFixed(1)}%"></i></span><span class="num" title="${money(x.a)}">${x.a >= 1e7 ? moneyCorto(x.a) : money(x.a)}</span><span class="num">${k === 'helados' ? kgFmt(x.c) : num(x.c) + ' u.'}</span></div>`).join('') || '<div class="vacio">Sin ventas de esta categoría.</div>'}`; };
+
+  return `${aviso}${kpis}${destacado}
+    <section class="panel an-card an-ancho" style="margin-top:16px"><div class="panel-titulo"><h2>Top 5</h2></div><div class="panel-pad"><p class="an-sub">Qué categorías mueven la venta y qué locales lideran cada una, en el período elegido.</p>${top5}</div></section>
     <h2 class="an-sec">Tendencia <small>· los 12 meses que terminan en ${esc(nomMes(mesH))}</small></h2>
     <div class="an-grid">
       ${card(1, 'Precio contra volumen', 'Índice: el primer mes vale 100. Si la venta sube por precio y no por kilos, se ve acá.', g1)}
