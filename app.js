@@ -1732,7 +1732,7 @@ async function vistaClima(el) {
   const F = filtrosShares(); S.clP = S.clP || '12';
   const hay = () => S.clP !== '12' || !!S.fs.local || !!S.fs.tipo;
   const limpiar = (c) => `<button type="button" class="sh-limpiar ${c}" ${hay() ? '' : 'hidden'}>${ICO.x}Limpiar filtros</button>`;
-  el.innerHTML = `<div class="encabezado"><div><h1>Clima</h1><p>Cuánto cambia la venta cuando llueve o hace calor. Se usa solo el clima medido en el aeropuerto más cercano a cada local.</p></div></div>
+  el.innerHTML = `<div class="encabezado"><div><h1>Clima</h1><p>Cuánto cambia la venta cuando llueve o hace calor. Se usa solo el clima medido en la estación más cercana a cada local.</p></div></div>
     <div class="panel" style="margin-bottom:16px"><div class="filtros">
       <div class="sh-fila"><div class="seg seg-f" id="sh-pre" style="margin:0">${PER_CLIMA.map(([v, x]) => `<button type="button" data-p="${v}" class="${S.clP === v ? 'on' : ''}">${x}</button>`).join('')}</div></div>
       <div class="sh-fila">
@@ -1780,7 +1780,7 @@ function htmlClima(r) {
       <div class="an-grid">
         <section class="panel"><div class="panel-titulo"><h2>Según la lluvia</h2></div><div class="panel-pad"><p class="an-lec">Horas con lluvia mientras el local está abierto, contra un día habitual.</p>
           ${barras([['Sin lluvia', L.sin], ['3 a 5 horas', L.h3], ['6 horas o más', L.h6]])}
-          <p class="cl-ais">Lluvia aislada (1 o 2 horas): <b>${L.aislada?.n >= CL_MIN ? pctS(L.aislada.var) : 'pocos días'}</b>. Es orientativo: pudo llover en el aeropuerto y no en el local. No se cuenta como día de lluvia.</p></div></section>
+          <p class="cl-ais">Lluvia aislada (1 o 2 horas): <b>${L.aislada?.n >= CL_MIN ? pctS(L.aislada.var) : 'pocos días'}</b>. Es orientativo: pudo llover en la estación y no en el local. No se cuenta como día de lluvia.</p></div></section>
         <section class="panel"><div class="panel-titulo"><h2>Según la temperatura</h2></div><div class="panel-pad"><p class="an-lec">Días sin lluvia, según la diferencia con la temperatura normal de la época.</p>
           ${barras([['Más de 4° menos', T.mfrio], ['2° a 4° menos', T.frio], ['Normal', T.normal], ['2° a 4° más', T.calor], ['Más de 4° más', T.mcalor]])}</div></section>
       </div>
@@ -1799,12 +1799,12 @@ function htmlClima(r) {
       <p class="nota-tabla">Temperatura máxima y lluvia prevista de 11 a 24 h. Es un pronóstico y puede cambiar: no interviene en los resultados de esta pantalla. Fuente: Instituto Meteorológico de Noruega.</p></section>` : '';
   const e = r.estaciones, sin = e.filter(x => !x.estacion).length;
   const est = `<details class="panel in-det"><summary><span>${ICO.chev}</span><b>Con qué estación se mide cada local</b><small>${sin ? `${num(e.length - sin)} con estación y ${num(sin)} sin estación cercana, que no se usan` : 'Todos los locales tienen una estación cercana'}</small></summary>
-      <div class="tabla-wrap"><table class="t-locales t-sh"><thead><tr><th>Local</th><th>Ciudad</th><th>Ubicación</th><th>Aeropuerto</th><th class="num">Distancia</th><th class="num">Días medidos</th></tr></thead>
+      <div class="tabla-wrap"><table class="t-locales t-sh"><thead><tr><th>Local</th><th>Ciudad</th><th>Ubicación</th><th>Estación</th><th class="num">Distancia</th><th class="num">Días medidos</th></tr></thead>
       <tbody>${e.map(x => `<tr data-local="${esc(x.local)}"><td><b>${esc(x.local)}</b></td><td>${esc(x.ciudad || 'Sin asignar')}</td><td>${x.tipo === 'shopping' ? 'Shopping' : x.tipo ? 'A la calle' : '—'}</td><td>${esc(x.estacion || (x.ciudad ? 'Sin estación cercana' : '—'))}</td><td class="num">${x.estacion ? num(x.km) + ' km' : '—'}</td><td class="num">${x.cobertura == null ? '—' : x.cobertura + '%'}</td></tr>`).join('')}</tbody></table></div></details>`;
   const como = `<section class="panel panel-pad guia-txt" style="margin-top:16px"><h2 style="margin-bottom:8px">Cómo se calcula</h2>
       <p><b>Día habitual:</b> lo que ese local vende normalmente ese mismo día de la semana, según las 4 semanas anteriores y las 4 siguientes. Así no se confunde la lluvia con la temporada ni un martes con un sábado.</p>
-      <p><b>Clima:</b> partes horarios de los aeropuertos. Si en un día faltan mediciones, ese día no se usa${sinDato ? ` (${num(sinDato)} de ${num(r.cuenta.dias)} en este período)` : ''}. No se completa con estimaciones.</p>
-      <p><b>Alcance:</b> el aeropuerto puede estar a varios kilómetros del local. Sirve para ver cuánto pesa el clima en muchos días, no para explicar la venta de un día puntual.</p></section>`;
+      <p><b>Clima:</b> partes horarios de los aeropuertos y, para la costa, la estación de Telpin en Pinamar, que informa los milímetros del día (3 mm o más cuenta como día de lluvia). Si en un día faltan mediciones, ese día no se usa${sinDato ? ` (${num(sinDato)} de ${num(r.cuenta.dias)} en este período)` : ''}. No se completa con estimaciones.</p>
+      <p><b>Alcance:</b> la estación puede estar a varios kilómetros del local. A más distancia, más días en que llueve en un lugar y no en el otro: entre 40 y 75 km coinciden 7 u 8 de cada 10 días de lluvia. Sirve para ver cuánto pesa el clima en muchos días, no para explicar la venta de un día puntual.</p></section>`;
   return `${avisos.map(a => `<div class="an-aviso" style="margin-bottom:16px">${ICO.info}<span>${esc(a)}</span></div>`).join('')}${cuerpo}${pron}${est}${como}`;
 }
 
@@ -1816,7 +1816,7 @@ async function vistaGuia(el) {
       <p><b>Comparar períodos.</b> Elegís cualquier rango (una semana, un mes, una temporada) y se compara contra las mismas fechas del año anterior. Se baja a Excel con el detalle por día y local.</p>
       <p><b>Mes a mes.</b> Los últimos 12 meses de cada local: venta, variación, tickets o ticket promedio.</p>
       <p><b>Productos, Control de caja, Gastos e ingresos e Informes Z.</b> Salen de Shares (todas las regiones menos Estados Unidos): qué se vende, cómo se cobró, qué fue a caja fuerte y qué se gastó, local por local. Arriba se elige el período y si mirar propios, franquicias o todos.</p>
-      <p><b>Clima.</b> Cuánto cambia la venta en los días de lluvia o de calor, contra un día habitual de cada local. Usa el clima medido en el aeropuerto más cercano. El pronóstico de los próximos días se muestra aparte.</p>
+      <p><b>Clima.</b> Cuánto cambia la venta en los días de lluvia o de calor, contra un día habitual de cada local. Usa el clima medido en la estación más cercana. El pronóstico de los próximos días se muestra aparte.</p>
       <p><b>Región.</b> Arriba a la derecha elegís la región (según las sociedades que tengas en el portal). Cada región en su moneda: nunca se mezclan.</p>
     </div><div class="panel panel-pad guia-txt">
       <h2 style="margin-bottom:10px">De dónde salen los números</h2>
