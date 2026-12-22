@@ -1081,3 +1081,29 @@ html, body { touch-action: manipulation; }
   table.tcelu > tbody > tr > td > div, table.tcelu > tbody > tr > td > small, table.tcelu > tbody > tr > td > p { flex: 1 1 100%; }
   table.tcelu > tbody > tr > td > * { min-width: 0; }
 }
+
+/* 1.2.0: pantallas que salen de Shares */
+.celda-corta { max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#sh-tipo { margin-left: auto !important; }
+.tabla-mm .t-locales td.num:nth-child(2) { font: 700 14px var(--display); }
+@media (max-width: 860px) { #sh-tipo { margin-left: 0 !important; } .celda-corta { max-width: none; white-space: normal; } }
+.mas-lista { display: grid; gap: 6px; }
+.mas-lista a { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--r-md); text-decoration: none; color: var(--text); font-weight: 600; }
+.mas-lista a svg.i { width: 18px; height: 18px; color: var(--muted); }
+/* Filas de una sola línea (misma altura en todas): los nombres largos se cortan con "…" */
+.t-sh th, .t-sh td { white-space: nowrap; }
+.t-sh td:first-child b, .tabla-mm td.fija b { display: inline-block; max-width: 230px; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
+.t-sh td b { display: inline-block; max-width: 220px; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
+.kpi .val { overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 700px) { .t-sh td b, .t-sh td:first-child b, .tabla-mm td.fija b { max-width: none; white-space: normal; } }
+.t-sh .corta { display: inline-block; max-width: 220px; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
+.tabla-wrap:has(> .t-sh) { overflow-x: auto; }
+@media (max-width: 1300px) { .t-sh .corta { max-width: 150px; } .t-sh td b { max-width: 170px; } }
+@media (max-width: 700px) { .t-sh .corta { max-width: none; white-space: normal; } }
+.t-sh .col-part { min-width: 96px; width: 18%; }
+@media (min-width: 1401px) { .dos .t-sh td:first-child b { max-width: 150px; } }
+@media (max-width: 1500px) { .t-sh .corta { max-width: 160px; } }
+@media (min-width: 701px) and (max-width: 1300px) { .t-sh td, .t-sh th { font-size: 13px; padding-left: 6px; padding-right: 6px; } .t-sh .corta { max-width: 120px; } }
+@media (max-width: 1400px) { .dos-ancho { grid-template-columns: minmax(0, 1fr); } }
+@media (min-width: 701px) and (max-width: 1300px) { .t-sh .col-opc { display: none; } }
+@media (min-width: 701px) and (max-width: 1100px) { .t-sh .corta { max-width: 100px; } }

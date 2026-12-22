@@ -197,6 +197,10 @@ function confirmar(texto, { boton = 'Sí, seguir', peligro = false } = {}) {
 // ---------------------------------------------------------------------------
 const svgI = (p) => `<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p}</svg>`;
 const ICO = {
+  helado: svgI('<path d="M7 10a5 5 0 0 1 10 0"/><path d="M6.5 10h11L12 21z"/>'),
+  caja: svgI('<rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18M7 15h3"/>'),
+  recibo: svgI('<path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6"/>'),
+  zeta: svgI('<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M9 8h6l-6 8h6"/>'),
   home: svgI('<path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>'),
   libro: svgI('<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>'),
   checklist: svgI('<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 3h6v3H9zM9 12l2 2 4-4M9 17h6"/>'),
@@ -303,16 +307,17 @@ function ponerRegiones(lista) {
   S.regiones = Array.isArray(lista) ? lista : [];
   if (!S.regiones.some(r => r.id === S.region)) S.region = S.regiones[0]?.id || '';
 }
+const SIMBOLO = { USD: 'US$', EUR: '€', ARS: '$', UYU: '$U', CLP: 'CLP$', PYG: '₲' };
 const fmtCache = new Map();
 function money(v, { dec = 0 } = {}) {
   if (v == null || isNaN(v)) return '—';
   const k = reg().moneda + dec;
-  if (!fmtCache.has(k)) fmtCache.set(k, new Intl.NumberFormat('es-AR', { style: 'currency', currency: reg().moneda, currencyDisplay: reg().moneda === 'EUR' ? 'narrowSymbol' : 'symbol', minimumFractionDigits: dec, maximumFractionDigits: dec }));
+  if (!fmtCache.has(k)) fmtCache.set(k, new Intl.NumberFormat('es-AR', { style: 'currency', currency: reg().moneda, currencyDisplay: ['EUR', 'ARS'].includes(reg().moneda) ? 'narrowSymbol' : 'symbol', minimumFractionDigits: dec, maximumFractionDigits: dec }));
   return fmtCache.get(k).format(v);
 }
 // Montos cortos para los ejes de los gráficos (12 mil, 1,2 M)
 function moneyCorto(v) {
-  const s = reg().moneda === 'EUR' ? '€' : 'US$';
+  const s = SIMBOLO[reg().moneda] || reg().moneda;
   const a = Math.abs(v);
   if (a >= 1e6) return `${s} ${(v / 1e6).toLocaleString('es-AR', { maximumFractionDigits: 1 })} M`;
   if (a >= 1e3) return `${s} ${Math.round(v / 1e3).toLocaleString('es-AR')} mil`;
@@ -352,6 +357,10 @@ const RUTAS = [
   { re: /^#\/inicio$/, v: vistaInicio, nav: 'inicio', miga: 'Reportes / <b>Inicio</b>' },
   { re: /^#\/periodo$/, v: vistaPeriodo, nav: 'periodo', miga: 'Reportes / <b>Comparar períodos</b>' },
   { re: /^#\/meses$/, v: vistaMeses, nav: 'meses', miga: 'Reportes / <b>Mes a mes</b>' },
+  { re: /^#\/productos$/, v: vistaProductos, nav: 'productos', miga: 'Reportes / <b>Productos</b>' },
+  { re: /^#\/caja$/, v: vistaCaja, nav: 'caja', miga: 'Control / <b>Control de caja</b>' },
+  { re: /^#\/gastos$/, v: vistaGastos, nav: 'gastos', miga: 'Control / <b>Gastos e ingresos</b>' },
+  { re: /^#\/z$/, v: vistaZ, nav: 'z', miga: 'Control / <b>Informes Z</b>' },
   { re: /^#\/local\/(.+)$/, v: vistaLocal, nav: 'inicio', miga: 'Reportes / <b>Local</b>' },
   { re: /^#\/config$/, v: vistaConfig, nav: 'config', miga: '<b>Configuración</b>', admin: true },
   { re: /^#\/guia$/, v: vistaGuia, nav: 'guia', miga: '<b>Guía de uso</b>' },
@@ -371,6 +380,11 @@ function shell(ruta) {
         ${it('inicio', 'home', 'Inicio')}
         ${it('periodo', 'calendar', 'Comparar períodos')}
         ${it('meses', 'chart', 'Mes a mes')}
+        ${esShares() ? `${it('productos', 'helado', 'Productos')}
+        <div class="grp-t">Control</div>
+        ${it('caja', 'caja', 'Control de caja')}
+        ${it('gastos', 'recibo', 'Gastos e ingresos')}
+        ${it('z', 'zeta', 'Informes Z')}` : ''}
         ${esAdmin() ? `<div class="grp-t">Configuración</div>${it('config', 'gear', 'Configuración')}` : ''}
         <div class="grp-t">Ayuda</div>
         ${it('guia', 'libro', 'Guía de uso')}
@@ -389,7 +403,9 @@ function shell(ruta) {
     <nav class="mnav" aria-label="Secciones">
       <a href="#/inicio" class="${a === 'inicio' ? 'activo' : ''}">${ICO.home}Inicio</a>
       <a href="#/periodo" class="${a === 'periodo' ? 'activo' : ''}">${ICO.calendar}Comparar</a>
-      <a href="#/meses" class="${a === 'meses' ? 'activo' : ''}">${ICO.chart}Mes a mes</a>
+      ${esShares() ? `<a href="#/productos" class="${a === 'productos' ? 'activo' : ''}">${ICO.helado}Productos</a>
+      <a href="#/caja" class="${a === 'caja' ? 'activo' : ''}">${ICO.caja}Caja</a>
+      <a href="#" id="m-mas" class="${['meses', 'gastos', 'z'].includes(a) ? 'activo' : ''}">${ICO.mas}Más</a>` : `<a href="#/meses" class="${a === 'meses' ? 'activo' : ''}">${ICO.chart}Mes a mes</a>`}
     </nav>`;
 }
 
@@ -399,7 +415,7 @@ function selectorRegion() {
   return `<div class="soc-sel" id="soc-sel"><button type="button" class="soc-btn" aria-haspopup="listbox" aria-expanded="false" title="Región que estás mirando">
       <span class="soc-ic">${ICO.globe}</span><span class="soc-nom">${esc(act.nombre)}</span><span class="soc-ch">${ICO.chev}</span></button>
     <div class="soc-pan" role="listbox" hidden><div class="soc-g">Regiones</div>${S.regiones.map(x => `<button type="button" class="soc-op ${x.id === S.region ? 'sel' : ''}" role="option" aria-selected="${x.id === S.region}" data-region="${esc(x.id)}">
-        <span class="soc-av">${ICO.globe}</span><span class="soc-t">${esc(x.nombre)}<small>${x.moneda === 'EUR' ? '€' : 'US$'}</small></span><span class="soc-ok">${ICO.check}</span></button>`).join('')}
+        <span class="soc-av">${ICO.globe}</span><span class="soc-t">${esc(x.nombre)}<small>${esc(SIMBOLO[x.moneda] || x.moneda)}</small></span><span class="soc-ok">${ICO.check}</span></button>`).join('')}
       ${S.regiones.length < 2 ? '<p class="soc-nota">Ves solo esta región. Las regiones salen de las sociedades que tenés asignadas en el portal.</p>' : ''}</div></div>`;
 }
 function elegirRegion(id) {
@@ -430,7 +446,7 @@ async function router() {
   let r = RUTAS.find(x => x.re.test(h));
   if (!r || (r.admin && !esAdmin())) { h = rutaInicial(); history.replaceState(null, '', location.pathname + location.search + h); r = RUTAS.find(x => x.re.test(h)); }
   const m = h.match(r.re) || [];
-  const clave = [S.user.id, S.user.rol, S.ro, S.region, S.regiones.length].join('|');
+  const clave = [S.user.id, S.user.rol, S.ro, S.region, S.regiones.length, esShares()].join('|');
   if (S.marco !== clave || !$('#vista')) {
     $('#app').innerHTML = shell(r);
     S.marco = clave;
@@ -440,6 +456,10 @@ async function router() {
     const cr = $('header.top .crumbs'); if (cr) cr.innerHTML = r.miga;
   }
   $('#b-actualizar').onclick = actualizar;
+  const mm = $('#m-mas');
+  if (mm) mm.onclick = (e) => { e.preventDefault(); modal(`<h2 style="margin-bottom:12px">Más secciones</h2><div class="mas-lista">
+      <a href="#/meses">${ICO.chart}Mes a mes</a><a href="#/gastos">${ICO.recibo}Gastos e ingresos</a><a href="#/z">${ICO.zeta}Informes Z</a>
+      ${esAdmin() ? `<a href="#/config">${ICO.gear}Configuración</a>` : ''}<a href="#/guia">${ICO.libro}Guía de uso</a></div>`, { alMontar: (el, cerrar) => $$('a', el).forEach(x => x.addEventListener('click', () => cerrar())) }); };
   $('#b-tema').onclick = alternarTema;
   const bg = $('#buscar-global');
   bg.value = S.q;
@@ -643,7 +663,7 @@ async function vistaInicio(el) {
   const saludo = hora < 13 ? 'Buen día' : hora < 20 ? 'Buenas tardes' : 'Buenas noches';
   if (!t.ultimo_dia) {
     el.innerHTML = `<div class="encabezado"><div><h1>${saludo}${primerNombre ? ', ' + esc(primerNombre) : ''}</h1><p>Ventas de ${esc(reg().nombre)}</p></div></div>
-      <div class="panel"><div class="vacio"><span class="grande">Todavía no llegaron ventas de ${esc(reg().nombre)}</span>Las manda el robot del reporte diario después de mandar el mail. Si ya lo configuraste, aparecen mañana a la mañana.</div></div>`;
+      <div class="panel"><div class="vacio"><span class="grande">Todavía no llegaron ventas de ${esc(reg().nombre)}</span>${esShares() ? 'Se traen de Shares solas, cada 10 minutos. La primera vez el historial se completa durante la noche.' : 'Las manda el robot del reporte diario después de mandar el mail. Si ya lo configuraste, aparecen mañana a la mañana.'}</div></div>`;
     return;
   }
   const u = t.ultimo_dia, mesK = u.slice(0, 7);
@@ -655,7 +675,7 @@ async function vistaInicio(el) {
   const pd = t.diario.map(d => ({ etq: String(+d.fecha.slice(8)), largo: `${diaCorto(d.fecha)} ${fechaLarga(d.fecha)}`, a: d.actual?.venta ?? null, ta: d.actual?.tickets, b: d.anterior?.venta ?? null, largoB: d.anterior ? `${diaCorto(espejoF(d.fecha))} del año anterior` : '' }));
   const pm = t.meses.map(m => ({ etq: MESES_C[+m.mes.slice(5) - 1], largo: nomMes(m.mes, true) + (m.parcial ? ' (en curso)' : ''), a: m.actual, b: m.anterior, parcial: m.parcial }));
   el.innerHTML = `<div class="encabezado"><div><h1>${saludo}${primerNombre ? ', ' + esc(primerNombre) : ''}</h1>
-      <p>Ventas de ${esc(reg().nombre)} · último día cargado: <b>${esc(diaCorto(u))} ${esc(fechaLarga(u))}</b> · siempre contra las mismas fechas del año anterior</p></div></div>
+      <p>Ventas de ${esc(reg().nombre)}${reg().con_iva ? ' (con IVA)' : ''} · último día cargado: <b>${esc(diaCorto(u))} ${esc(fechaLarga(u))}</b> · siempre contra las mismas fechas del año anterior</p></div></div>
     <div class="kpis">
       ${kpi(`Mes en curso · ${esc(MESES_L[+mesK.slice(5) - 1])}`, money(t.mes.actual.venta), `${variacion(comp(t.mes.actual).venta, t.mes.anterior.venta, { completo: t.mes.anterior.completo })} · ${num(t.mes.actual.tickets)} tickets`, { clase: 'pista' })}
       ${kpi(`Último día · ${esc(fechaLarga(u))}`, money(t.ayer.actual.venta), ayerSub)}
@@ -677,7 +697,7 @@ async function vistaInicio(el) {
 }
 // Un cambio que hace la persona (tocar un filtro) se dibuja en el acto, sin esperar, en el mismo lugar del scroll
 async function redibujarYa(dibujar) { const y = window.scrollY; await dibujar(); filtrarLocales(); window.scrollTo(0, y); }
-const pieEnvio = (e) => e ? `<p class="pie-envio">Datos recibidos del reporte diario el ${esc(fmtFH(e.at))}</p>` : '';
+const pieEnvio = (e) => e ? `<p class="pie-envio">${e.origen === 'Shares' ? 'Datos actualizados desde Shares el' : 'Datos recibidos del reporte diario el'} ${esc(fmtFH(e.at))}</p>` : '';
 
 // ---------------------------------------------------------------------------
 //  FICHA DE UN LOCAL
@@ -914,12 +934,12 @@ function exportarMeses(r, locs) {
 //  CONFIGURACIÓN → Salud (solo admin)
 // ---------------------------------------------------------------------------
 async function vistaConfig(el) {
-  el.innerHTML = `<div class="encabezado"><div><h1>Configuración</h1><p>Que lleguen las ventas de cada región: las mandan los robots de los reportes diarios después de mandar el mail.</p></div></div>
+  el.innerHTML = `<div class="encabezado"><div><h1>Configuración</h1><p>Que lleguen las ventas de cada región: Estados Unidos, del robot de TouchBistro; el resto, de Shares (Europa también recibe el robot de los mails como respaldo).</p></div></div>
     <div class="panel"><div class="tabs"><button class="activo">Salud</button></div><div class="panel-pad" id="salud"><div class="vacio"><span class="cargando"></span></div></div></div>`;
-  const s = await api('/api/salud');
+  const [s, sh] = await Promise.all([api('/api/salud'), saludShares().catch(e => ({ titulo: 'Shares', filas: [{ ok: false, txtNo: 'Error', t: 'No se pudo leer el estado', det: cfgEsc(e.message) }] }))]);
   const hoyF = hoy();
   const dias = (a, b) => Math.round((new Date(b + 'T12:00:00Z') - new Date(a + 'T12:00:00Z')) / 864e5);
-  $('#salud').innerHTML = saludHtml(s.regiones.map(r => ({
+  $('#salud').innerHTML = saludHtml([sh]) + (S.ro ? '' : `<div class="acciones" style="margin:-4px 0 18px"><button class="btn" id="b-sh-act">${ICO.refresh}Actualizar ahora desde Shares</button></div>`) + saludHtml(s.regiones.filter(r => r.region === 'USA' || r.region === 'EUR').map(r => ({
     titulo: r.nombre, filas: [
       { ok: !!r.ultimo_dia && dias(r.ultimo_dia, hoyF) <= 3, txtNo: r.ultimo_dia ? 'Atrasado' : 'Falta',
         t: r.ultimo_dia ? `Último día cargado: ${fmtF(r.ultimo_dia)}` : 'Todavía no llegó ningún dato',
@@ -930,6 +950,204 @@ async function vistaConfig(el) {
       { ok: r.filas > 0, txtNo: 'Vacía', t: 'Historial', det: r.dias_desde ? `Días desde el ${fmtF(r.dias_desde)}${r.meses_desde ? ` · meses desde ${cfgEsc(nomMes(r.meses_desde, true))}` : ''}.` : 'Sin datos.' },
     ],
   })));
+  const ba = $('#b-sh-act');
+  if (ba) ba.onclick = () => { ba.disabled = true; toast('Actualizando desde Shares: los datos aparecen en unos minutos'); api('/api/shares/actualizar', { method: 'POST', body: { plan: true } }).catch(e => toast(e.message, true)); };
+}
+
+
+// ===========================================================================
+//  1.2.0: lo que sale de Shares (Europa, Argentina, Uruguay, Chile y Paraguay)
+//  Productos, Control de caja, Gastos e ingresos e Informes Z. Todo se lee de la base propia de la app.
+// ===========================================================================
+const esShares = () => !!reg().shares;
+const PRESETS_SH = PRESETS.filter(([k]) => k !== 'anio');
+function filtrosShares() {
+  if (!S.fs || S.fs.region !== S.region) { const [d, h] = presetRango('7', S.ultimo[S.region]); S.fs = { region: S.region, preset: '7', desde: d, hasta: h, tipo: S.fs?.tipo || '' }; }
+  return S.fs;
+}
+const TIPOS_LOC = [['', 'Todos'], ['Propios', 'Propios'], ['Franquicias', 'Franquicias']];
+const pasaTipo = (g) => !S.fs?.tipo || g === S.fs.tipo;
+function barraShares(titulo, sub) {
+  const F = filtrosShares();
+  return `<div class="encabezado"><div><h1>${titulo}</h1><p>${sub}</p></div></div>
+    <div class="panel" style="margin-bottom:16px"><div class="filtros">
+      <div class="seg seg-f" id="sh-pre" style="margin:0">${PRESETS_SH.map(([v, x]) => `<button type="button" data-p="${v}" class="${F.preset === v ? 'on' : ''}">${x}</button>`).join('')}</div>
+      <div class="campo"><label for="sh-d">Desde</label><input type="date" id="sh-d" value="${esc(F.desde)}" required></div>
+      <div class="campo"><label for="sh-h">Hasta</label><input type="date" id="sh-h" value="${esc(F.hasta)}" required></div>
+      <div class="seg seg-f" id="sh-tipo" style="margin:0">${TIPOS_LOC.map(([v, x]) => `<button type="button" data-t="${v}" class="${(F.tipo || '') === v ? 'on' : ''}">${x}</button>`).join('')}</div>
+    </div></div>`;
+}
+function conectarBarraShares(el, repintar) {
+  $('#sh-pre', el).onclick = (e) => { const b = e.target.closest('[data-p]'); if (!b) return; const rg = presetRango(b.dataset.p, S.ultimo[S.region]); S.fs = { ...S.fs, preset: b.dataset.p, desde: rg[0], hasta: rg[1] }; router(); };
+  $('#sh-tipo', el).onclick = (e) => { const b = e.target.closest('[data-t]'); if (!b || b.dataset.t === (S.fs.tipo || '')) return; S.fs = { ...S.fs, tipo: b.dataset.t }; $$('#sh-tipo button', el).forEach(x => x.classList.toggle('on', x === b)); repintar(); };
+  ['#sh-d', '#sh-h'].forEach(s => $(s, el).onchange = () => {
+    const d = $('#sh-d', el).value, h = $('#sh-h', el).value;
+    if (!d || !h) return;
+    if (d > h) return toast('“Desde” tiene que ser antes que “Hasta”', true);
+    if ((new Date(h) - new Date(d)) / 864e5 > 92) return toast('Elegí hasta tres meses', true);
+    S.fs = { ...S.fs, preset: '', desde: d, hasta: h }; router();
+  });
+}
+const urlSh = (ruta) => `/api/${ruta}?region=${S.region}&desde=${S.fs.desde}&hasta=${S.fs.hasta}`;
+function sinShares(el, titulo) {
+  el.innerHTML = `<div class="encabezado"><div><h1>${titulo}</h1><p>${esc(reg().nombre)}</p></div></div>
+    <div class="panel"><div class="vacio"><span class="grande">Esta información sale de Shares</span>Estados Unidos no está en Shares: sus ventas llegan del robot de TouchBistro. Elegí otra región arriba a la derecha.</div></div>`;
+}
+const notaIva = () => reg().con_iva ? ' · importes con IVA' : ' · importes sin IVA';
+const kgFmt = (v) => v == null || isNaN(v) ? '—' : (Math.round(v * 10) / 10).toLocaleString('es-AR', { maximumFractionDigits: 1 }) + ' kg';
+const nomCat = { helados: 'Helado (kg)', palitos: 'Palitos', alfajores: 'Alfajores', conitos: 'Conitos', geladots: 'Geladot’s', frascos: 'Envases frasco', chocolates: 'Chocolates', varios: 'Varios' };
+const cantCat = (c, v) => c === 'helados' ? kgFmt(v) : num(v);
+const barraPart = (p) => `<div class="part"><div class="track"><i style="width:${Math.max(0, Math.min(100, p * 100)).toFixed(1)}%"></i></div><span>${(p * 100).toLocaleString('es-AR', { maximumFractionDigits: 1 })}%</span></div>`;
+
+// ---- PRODUCTOS ----
+async function vistaProductos(el) {
+  if (!esShares()) return sinShares(el, 'Productos');
+  el.innerHTML = barraShares('Productos', `Qué se vende en cada local, contra las mismas fechas del año anterior${notaIva()}.`) + '<div id="sh-c"><div class="vacio"><span class="cargando"></span></div></div>';
+  let r = null;
+  const pintar = () => {
+    const c = $('#sh-c', el); if (!c || !r) return;
+    const locs = r.locales.filter(l => pasaTipo(l.grupo));
+    const nada = () => ({ venta: 0, operaciones: 0, cats: Object.fromEntries(r.categorias.map(k => [k, { importe: 0, cantidad: 0 }])) });
+    const sumar = (src) => locs.reduce((t, l) => { const x = src.por[l.local]; if (!x) return t; t.venta += x.venta; t.operaciones += x.operaciones; for (const k of r.categorias) { t.cats[k].importe += x.cats[k].importe; t.cats[k].cantidad += x.cats[k].cantidad; } return t; }, nada());
+    const A = sumar(r.actual), B = sumar(r.anterior);
+    const kgA = A.cats.helados.cantidad, kgB = B.cats.helados.cantidad;
+    const ppk = (x) => x.cats.helados.cantidad ? x.cats.helados.importe / x.cats.helados.cantidad : null;
+    c.innerHTML = `<h2 class="titular">${esc(rangoTxt(r.desde, r.hasta))} <span class="muted">vs. ${esc(rangoTxt(r.desde_ant, r.hasta_ant))}</span></h2>
+      <div class="kpis">
+        ${kpi('Venta', money(A.venta), `${variacion(A.venta, B.venta)} · antes ${money(B.venta)}`, { clase: 'pista' })}
+        ${kpi('Helado vendido', kgFmt(kgA), `${variacion(kgA, kgB)} · antes ${kgFmt(kgB)}`)}
+        ${kpi('Precio promedio del kg', money(ppk(A)), ppk(B) ? `${variacion(ppk(A), ppk(B))} · antes ${money(ppk(B))}` : 'sin comparable')}
+        ${kpi('Palitos', num(A.cats.palitos.cantidad), `${variacion(A.cats.palitos.cantidad, B.cats.palitos.cantidad)} · antes ${num(B.cats.palitos.cantidad)}`)}
+        ${kpi('Ticket promedio', money(A.operaciones ? A.venta / A.operaciones : null, { dec: 2 }), B.operaciones ? `${variacion(A.venta / A.operaciones, B.venta / B.operaciones)}` : 'sin comparable')}
+      </div>
+      <div class="dos dos-ancho">
+        <div class="panel"><div class="panel-titulo"><h2>Por categoría</h2></div><div class="tabla-wrap"><table class="t-locales t-sh"><thead><tr><th>Categoría</th><th class="num">Venta</th><th class="num">vs. año anterior</th><th class="num">Cantidad</th><th class="col-part">Participación</th></tr></thead>
+          <tbody>${r.categorias.map(k => `<tr><td><b>${esc(nomCat[k] || k)}</b></td><td class="num">${money(A.cats[k].importe)}</td><td class="num">${variacion(A.cats[k].importe, B.cats[k].importe, { chico: true })}</td><td class="num">${cantCat(k, A.cats[k].cantidad)}</td><td class="col-part">${barraPart(A.venta ? A.cats[k].importe / A.venta : 0)}</td></tr>`).join('')}</tbody></table></div></div>
+        <div class="panel"><div class="panel-titulo"><h2>Helado por local</h2></div><div class="tabla-wrap"><table class="t-locales t-sh"><thead><tr><th>Local</th><th class="num">Kg</th><th class="num">vs. año anterior</th><th class="num">$ por kg</th></tr></thead>
+          <tbody>${locs.map(l => { const a = r.actual.por[l.local], b = r.anterior.por[l.local]; const kg = a?.cats.helados.cantidad || 0; return `<tr class="click" data-local="${esc(l.local)}" data-ir="${esc(l.local)}"><td><b>${esc(l.local)}</b></td><td class="num">${kgFmt(kg)}</td><td class="num">${variacion(kg, b?.cats.helados.cantidad, { chico: true })}</td><td class="num">${money(kg ? a.cats.helados.importe / kg : null)}</td></tr>`; }).join('')}</tbody></table></div></div>
+      </div>
+      <div class="panel" style="margin-top:16px"><div class="panel-titulo"><h2>Por local</h2></div><div class="tabla-wrap tabla-mm"><table class="t-locales t-sh"><thead><tr><th class="fija">Local</th><th class="num">Venta</th>${r.categorias.map(k => `<th class="num">${esc(nomCat[k] || k)}</th>`).join('')}</tr></thead>
+        <tbody>${locs.map(l => { const a = r.actual.por[l.local]; if (!a) return ''; return `<tr class="click" data-local="${esc(l.local)}" data-ir="${esc(l.local)}"><td class="fija"><b>${esc(l.local)}</b></td><td class="num">${money(a.venta)}</td>${r.categorias.map(k => `<td class="num">${cantCat(k, a.cats[k].cantidad)}</td>`).join('')}</tr>`; }).join('')}</tbody>
+        <tfoot><tr><td class="fija">Total</td><td class="num">${money(A.venta)}</td>${r.categorias.map(k => `<td class="num">${cantCat(k, A.cats[k].cantidad)}</td>`).join('')}</tr></tfoot></table></div>
+        <p class="nota-tabla">Cantidades: helado en kilos; el resto, en unidades. Tocá un local para ver su ficha.</p></div>`;
+    filtrarLocales();
+  };
+  conectarBarraShares(el, pintar);
+  r = await api(urlSh('productos'));
+  pintar();
+}
+
+// ---- CONTROL DE CAJA ----
+async function vistaCaja(el) {
+  if (!esShares()) return sinShares(el, 'Control de caja');
+  el.innerHTML = barraShares('Control de caja', 'Cobros, retiros, caja fuerte y saldos de cada local, tal como cerraron las cajas en Shares.') + '<div id="sh-c"><div class="vacio"><span class="cargando"></span></div></div>';
+  let r = null;
+  const pintar = () => {
+    const c = $('#sh-c', el); if (!c || !r) return;
+    const ls = r.locales.filter(l => pasaTipo(l.grupo));
+    const t = (k) => ls.reduce((a, x) => a + (x[k] || 0), 0);
+    const online = (x) => (x.efectivo_online || 0) + (x.operaciones_online || 0) + (x.mercado_pago || 0);
+    const alertas = ls.flatMap(x => [...(x.alertas || []).map(a => ({ ...a, local: x.local })), ...(x.sin_cierre ? [{ tipo: 'sin', local: x.local, txt: `${x.sin_cierre} día${x.sin_cierre > 1 ? 's' : ''} sin cierre de caja en el período` }] : [])]);
+    const movs = (r.movimientos_cf || []).filter(m => !S.fs.tipo || ls.some(x => x.local === m.local)).slice(-60).reverse();
+    c.innerHTML = `<h2 class="titular">${esc(rangoTxt(r.desde, r.hasta))}</h2>
+      <div class="kpis">
+        ${kpi('Venta bruta', money(t('venta_bruta')), `${num(t('operaciones'))} operaciones`, { clase: 'pista' })}
+        ${kpi('Efectivo', money(t('efectivo')), t('venta_bruta') ? `${pct(t('efectivo') / t('venta_bruta'))} de la venta` : '')}
+        ${kpi('Tarjeta', money(t('tarjeta')), t('venta_bruta') ? `${pct(t('tarjeta') / t('venta_bruta'))} de la venta` : '')}
+        ${kpi('Online y Mercado Pago', money(ls.reduce((a, x) => a + online(x), 0)), '')}
+        ${kpi('A caja fuerte', money(t('caja_fuerte')), `retiros ${money(t('retiros'))} · gastos ${money(t('gastos'))}`)}
+      </div>
+      ${alertas.length ? `<div class="panel" style="margin-bottom:16px"><div class="panel-titulo"><h2>Para revisar</h2><span class="tag">${alertas.length}</span></div><div class="tabla-wrap"><table class="t-locales t-sh"><thead><tr><th>Local</th><th>Qué pasó</th><th>Fecha</th><th class="num">Importe</th></tr></thead>
+        <tbody>${alertas.slice(0, 80).map(a => `<tr data-local="${esc(a.local)}"><td><b>${esc(a.local)}</b></td><td>${esc(a.txt)}</td><td>${a.fecha ? esc(fmtF(a.fecha)) : '—'}</td><td class="num">${a.importe != null ? money(a.importe, { dec: 2 }) : '—'}</td></tr>`).join('')}</tbody></table></div></div>` : ''}
+      <div class="panel" style="margin-bottom:16px"><div class="panel-titulo"><h2>Por local</h2></div><div class="tabla-wrap tabla-mm"><table class="t-locales t-sh"><thead><tr><th class="fija">Local</th><th class="num">Días</th><th class="num">Venta bruta</th><th class="num">Efectivo</th><th class="num">Tarjeta</th><th class="num">Online y MP</th><th class="num">Gastos</th><th class="num">Retiros</th><th class="num">A caja fuerte</th><th class="num">Ajustes</th><th class="num">Saldo de caja</th><th class="num">Saldo caja fuerte</th></tr></thead>
+        <tbody>${ls.map(x => `<tr data-local="${esc(x.local)}"><td class="fija"><b>${esc(x.local)}</b></td><td class="num">${num(x.dias)}</td><td class="num">${money(x.venta_bruta)}</td><td class="num">${money(x.efectivo)}</td><td class="num">${money(x.tarjeta)}</td><td class="num">${money(online(x))}</td><td class="num">${money(x.gastos)}</td><td class="num">${money(x.retiros)}</td><td class="num">${money(x.caja_fuerte)}</td><td class="num ${Math.abs(x.ajustes || 0) >= 0.01 ? 'txt-warn' : ''}">${money(x.ajustes, { dec: 2 })}</td><td class="num">${money(x.saldo_final)}</td><td class="num">${x.cf_saldo != null ? money(x.cf_saldo) : '—'}</td></tr>`).join('')}</tbody>
+        <tfoot><tr><td class="fija">Total</td><td class="num"></td><td class="num">${money(t('venta_bruta'))}</td><td class="num">${money(t('efectivo'))}</td><td class="num">${money(t('tarjeta'))}</td><td class="num">${money(ls.reduce((a, x) => a + online(x), 0))}</td><td class="num">${money(t('gastos'))}</td><td class="num">${money(t('retiros'))}</td><td class="num">${money(t('caja_fuerte'))}</td><td class="num">${money(t('ajustes'), { dec: 2 })}</td><td class="num">${money(t('saldo_final'))}</td><td class="num">${money(t('cf_saldo'))}</td></tr></tfoot></table></div>
+        <p class="nota-tabla">Saldo de caja: el del último cierre del período. Saldo caja fuerte: después del último movimiento del período.</p></div>
+      <div class="panel"><div class="panel-titulo"><h2>Movimientos de caja fuerte</h2><span class="muted small">los últimos ${movs.length}</span></div>${movs.length ? `<div class="tabla-wrap"><table class="t-locales t-sh"><thead><tr><th>Fecha</th><th>Local</th><th>Movimiento</th><th>Detalle</th><th class="num">Importe</th><th class="num">Saldo</th></tr></thead>
+        <tbody>${movs.map(m => `<tr data-local="${esc(m.local || '')}"><td>${esc(fhCorta(m.fecha))}</td><td><b>${esc(m.local || '—')}</b></td><td>${m.tipo === 'EGRESO CF' ? 'Egreso' : 'Ingreso'}</td><td title="${esc(m.detalle || '')}"><span class="corta">${esc(m.detalle || '—')}</span></td><td class="num">${money(m.importe)}</td><td class="num">${money(m.saldo)}</td></tr>`).join('')}</tbody></table></div>` : '<div class="vacio">Sin movimientos en el período.</div>'}</div>`;
+    filtrarLocales();
+  };
+  conectarBarraShares(el, pintar);
+  r = await api(urlSh('caja'));
+  pintar();
+}
+
+// ---- GASTOS E INGRESOS ----
+async function vistaGastos(el) {
+  if (!esShares()) return sinShares(el, 'Gastos e ingresos');
+  el.innerHTML = barraShares('Gastos e ingresos de caja', 'Lo que se pagó y lo que entró por la caja de cada local, por concepto.') + '<div id="sh-c"><div class="vacio"><span class="cargando"></span></div></div>';
+  let r = null;
+  const pintar = () => {
+    const c = $('#sh-c', el); if (!c || !r) return;
+    const G = r.gastos.detalle.filter(x => pasaTipo(x.grupo)), I = r.ingresos.detalle.filter(x => pasaTipo(x.grupo));
+    const tot = (a) => a.reduce((s, x) => s + (x.total || 0), 0);
+    const agrupar = (a, k) => { const o = {}; for (const x of a) { const y = (o[x[k]] ||= { clave: x[k], total: 0, n: 0 }); y.total += x.total || 0; y.n++; } return Object.values(o).sort((p, q) => q.total - p.total); };
+    const tg = tot(G), conceptos = agrupar(G.map(x => ({ ...x, concepto: x.descripcion || 'No especificado' })), 'concepto'), porLocal = agrupar(G, 'local');
+    const lista = (arr, total, conLocal) => arr.length ? `<div class="tabla-wrap"><table class="t-locales t-sh"><tbody>${arr.slice(0, 15).map(x => `<tr ${conLocal ? `data-local="${esc(x.clave)}"` : ''}><td><b>${esc(nombreLindo(x.clave))}</b></td><td class="num">${money(x.total)}</td><td class="num muted">${num(x.n)}</td><td class="col-part">${barraPart(total ? x.total / total : 0)}</td></tr>`).join('')}</tbody></table></div>` : '<div class="vacio">Sin gastos en el período.</div>';
+    c.innerHTML = `<h2 class="titular">${esc(rangoTxt(r.desde, r.hasta))}</h2>
+      <div class="kpis">
+        ${kpi('Gastos de caja', money(tg), `${num(G.length)} gasto${G.length === 1 ? '' : 's'}`, { clase: 'pista' })}
+        ${kpi('Concepto principal', conceptos[0] ? esc(nombreLindo(conceptos[0].clave)) : '—', conceptos[0] ? `${money(conceptos[0].total)} · ${pct(tg ? conceptos[0].total / tg : 0)}` : '')}
+        ${kpi('Ingresos de caja', money(tot(I)), `${num(I.length)} ingreso${I.length === 1 ? '' : 's'}`)}
+      </div>
+      <div class="dos">
+        <div class="panel"><div class="panel-titulo"><h2>Gastos por concepto</h2></div>${lista(conceptos, tg, false)}</div>
+        <div class="panel"><div class="panel-titulo"><h2>Gastos por local</h2></div>${lista(porLocal, tg, true)}</div>
+      </div>
+      <div class="panel" style="margin-top:16px"><div class="panel-titulo"><h2>Detalle de gastos</h2><span class="muted small">${G.length > 300 ? 'los últimos 300' : ''}</span></div>${G.length ? `<div class="tabla-wrap"><table class="t-locales t-sh"><thead><tr><th>Fecha</th><th>Local</th><th>Concepto</th><th>Detalle</th><th class="num">Importe</th></tr></thead>
+        <tbody>${G.slice(0, 300).map(x => `<tr data-local="${esc(x.local)}"><td>${esc(fhCorta(x.fecha))}</td><td><b>${esc(x.local)}</b></td><td>${esc(nombreLindo(x.descripcion || 'No especificado'))}</td><td title="${esc(x.detalle || '')}"><span class="corta">${esc(x.detalle || '—')}</span></td><td class="num">${money(x.total, { dec: 2 })}</td></tr>`).join('')}</tbody></table></div>` : '<div class="vacio">Sin gastos en el período.</div>'}</div>
+      <div class="panel" style="margin-top:16px"><div class="panel-titulo"><h2>Ingresos de caja</h2></div>${I.length ? `<div class="tabla-wrap"><table class="t-locales t-sh"><thead><tr><th>Fecha</th><th>Local</th><th>Cajero</th><th>Detalle</th><th class="num">Importe</th></tr></thead>
+        <tbody>${I.slice(0, 300).map(x => `<tr data-local="${esc(x.local)}"><td>${esc(fhCorta(x.fecha))}</td><td><b>${esc(x.local)}</b></td><td>${esc(x.cajero || '—')}</td><td title="${esc(x.detalle || '')}"><span class="corta">${esc(x.detalle || '—')}</span></td><td class="num">${money(x.total, { dec: 2 })}</td></tr>`).join('')}</tbody></table></div>` : '<div class="vacio">Sin ingresos de caja en el período.</div>'}</div>`;
+    filtrarLocales();
+  };
+  conectarBarraShares(el, pintar);
+  r = await api(urlSh('gastos'));
+  pintar();
+}
+
+// ---- INFORMES Z ----
+async function vistaZ(el) {
+  if (!esShares()) return sinShares(el, 'Informes Z');
+  el.innerHTML = barraShares('Informes Z', 'Z fiscal e interno de cada punto de venta, con neto e IVA.') + '<div id="sh-c"><div class="vacio"><span class="cargando"></span></div></div>';
+  let r = null;
+  const pintar = () => {
+    const c = $('#sh-c', el); if (!c || !r) return;
+    const ls = r.locales.filter(l => pasaTipo(l.grupo));
+    const t = (k) => ls.reduce((a, x) => a + (x[k] || 0), 0);
+    const det = ls.flatMap(x => x.detalle.map(z => ({ ...z, local: x.local }))).sort((a, b) => b.fecha.localeCompare(a.fecha) || a.local.localeCompare(b.local, 'es'));
+    c.innerHTML = `<h2 class="titular">${esc(rangoTxt(r.desde, r.hasta))}</h2>
+      <div class="kpis">
+        ${kpi('Total', money(t('total')), `${num(t('informes'))} informes Z`, { clase: 'pista' })}
+        ${kpi('Neto', money(t('neto')), '')}
+        ${kpi('IVA', money(t('iva')), t('total') ? `${pct(t('iva') / t('total'))} del total` : '')}
+      </div>
+      <div class="panel" style="margin-bottom:16px"><div class="panel-titulo"><h2>Por local</h2></div><div class="tabla-wrap"><table class="t-locales t-sh"><thead><tr><th>Local</th><th class="num">Informes</th><th class="num">Neto</th><th class="num">IVA</th><th class="num">Total</th></tr></thead>
+        <tbody>${ls.map(x => `<tr data-local="${esc(x.local)}"><td><b>${esc(x.local)}</b></td><td class="num">${num(x.informes)}</td><td class="num">${money(x.neto, { dec: 2 })}</td><td class="num">${money(x.iva, { dec: 2 })}</td><td class="num">${money(x.total, { dec: 2 })}</td></tr>`).join('')}</tbody>
+        <tfoot><tr><td>Total</td><td class="num">${num(t('informes'))}</td><td class="num">${money(t('neto'), { dec: 2 })}</td><td class="num">${money(t('iva'), { dec: 2 })}</td><td class="num">${money(t('total'), { dec: 2 })}</td></tr></tfoot></table></div></div>
+      <div class="panel"><div class="panel-titulo"><h2>Detalle</h2><span class="muted small">${det.length > 300 ? 'los últimos 300' : ''}</span></div>${det.length ? `<div class="tabla-wrap"><table class="t-locales t-sh"><thead><tr><th>Fecha</th><th>Local</th><th class="num">Punto de venta</th><th class="num">N.º Z</th><th class="num col-opc">Neto</th><th class="num col-opc">IVA</th><th class="num">Total</th></tr></thead>
+        <tbody>${det.slice(0, 300).map(z => `<tr data-local="${esc(z.local)}"><td>${esc(fmtF(z.fecha))}</td><td><b>${esc(z.local)}</b></td><td class="num">${esc(z.pv ?? '—')}</td><td class="num">${esc(z.nro ?? '—')}</td><td class="num col-opc">${money(z.neto, { dec: 2 })}</td><td class="num col-opc">${money(z.iva, { dec: 2 })}</td><td class="num">${money(z.total, { dec: 2 })}</td></tr>`).join('')}</tbody></table></div>` : '<div class="vacio">Sin informes Z en el período.</div>'}</div>`;
+    filtrarLocales();
+  };
+  conectarBarraShares(el, pintar);
+  r = await api(urlSh('z'));
+  pintar();
+}
+const fhCorta = (iso) => iso ? `${fmtF(String(iso).slice(0, 10))} ${String(iso).slice(11, 16)}`.trim() : '—';
+const nombreLindo = (s) => String(s || '').toLowerCase().replace(/(^|[\s\-/(])([a-záéíóúñü])/g, (m, a, b) => a + b.toUpperCase()).replace(/ (De|Del|La|Las|Los|Y|E|O)(?= )/g, w => w.toLowerCase());
+
+// ---- Configuración: actualización desde Shares ----
+async function saludShares() {
+  const s = await api('/api/shares/estado');
+  const u = s.ultima || {};
+  const pend = (s.pendientes || []).reduce((a, x) => a + x.n, 0);
+  const NOM_T = { cajas: 'cajas', z: 'informes Z', cf: 'caja fuerte', ing: 'ingresos', gas: 'gastos' };
+  return { titulo: 'Shares (Europa, Argentina, Uruguay, Chile y Paraguay)', filas: [
+    { ok: s.configurado, txtNo: 'Falta', t: s.configurado ? 'Conexión con Shares cargada' : 'Falta el usuario de Shares', det: s.configurado ? 'Se actualiza sola cada 10 minutos: de día lo de los últimos días; de noche, el historial.' : 'Cargá SHARES_USERNAME y SHARES_PASSWORD en el Worker ventas-api (los mismos de Facturas).' },
+    { ok: !u.error && !u.frenado, txtNo: u.error ? 'Error' : 'Frenada', t: u.at ? `Última actualización: ${cfgEsc(fmtFH(u.at))}` : 'Todavía no corrió', det: u.error ? cfgEsc(u.error) : u.at ? `${num(u.hechas || 0)} consulta${u.hechas === 1 ? '' : 's'} a Shares${u.errores ? ` · ${num(u.errores)} con error` : ''}${u.frenado ? ' · Shares pidió esperar: sigue en la próxima' : ''}.` : '' },
+    { ok: pend === 0, txtNo: 'En curso', t: pend ? `Faltan traer ${num(pend)} bloque${pend === 1 ? '' : 's'}` : 'Todo al día', det: pend ? cfgEsc((s.pendientes || []).map(x => `${x.pais} ${NOM_T[x.tipo] || x.tipo}: ${x.n}`).join(' · ')) + '. El historial se completa de noche.' : '' },
+    { ok: !(s.errores || []).length, txtNo: 'Revisar', t: (s.errores || []).length ? `${s.errores.length} consulta${s.errores.length === 1 ? '' : 's'} que Shares no pudo responder` : 'Sin errores de Shares', det: (s.errores || []).slice(0, 6).map(e => cfgEsc(`${e.nombre_app || e.local_id} (${e.pais}) · ${NOM_T[e.tipo] || e.tipo} ${fmtF(e.desde)} a ${fmtF(e.hasta)}: ${e.error}`)).join('<br>') },
+    { ok: (s.historia || []).length > 0, txtNo: 'Vacía', t: 'Historial guardado', det: (s.historia || []).map(h => cfgEsc(`${h.pais}: desde ${fmtF(h.desde)} hasta ${fmtF(h.hasta)}`)).join(' · ') || 'Todavía nada.' },
+  ] };
 }
 
 // ---------------------------------------------------------------------------
@@ -942,11 +1160,13 @@ async function vistaGuia(el) {
       <p><b>Inicio.</b> El mes en curso, el último día, el año y los últimos 12 meses, cada uno contra el año anterior. Abajo, cada local (con subtotales de propios y franquicias), el día a día del mes y el mes a mes del año.</p>
       <p><b>Comparar períodos.</b> Elegís cualquier rango (una semana, un mes, una temporada) y se compara contra las mismas fechas del año anterior. Se baja a Excel con el detalle por día y local.</p>
       <p><b>Mes a mes.</b> Los últimos 12 meses de cada local: venta, variación, tickets o ticket promedio.</p>
-      <p><b>Región.</b> Arriba a la derecha elegís Estados Unidos o Europa (según las sociedades que tengas en el portal). Cada región en su moneda: nunca se mezclan.</p>
+      <p><b>Productos, Control de caja, Gastos e ingresos e Informes Z.</b> Salen de Shares (todas las regiones menos Estados Unidos): qué se vende, cómo se cobró, qué fue a caja fuerte y qué se gastó, local por local. Arriba se elige el período y si mirar propios, franquicias o todos.</p>
+      <p><b>Región.</b> Arriba a la derecha elegís la región (según las sociedades que tengas en el portal). Cada región en su moneda: nunca se mezclan.</p>
     </div><div class="panel panel-pad guia-txt">
       <h2 style="margin-bottom:10px">De dónde salen los números</h2>
-      <p><b>Los mismos del mail diario.</b> Cada mañana el robot del reporte lee las ventas (Estados Unidos: el Excel de TouchBistro; Europa: los cierres de caja de cada punto de venta), manda el mail y después le pasa los números a esta app.</p>
-      <p><b>Venta neta</b> (sin impuestos). En Europa se pasa de bruto a neto dividiendo por 1,10, igual que en el mail.</p>
+      <p><b>Estados Unidos:</b> el robot del reporte diario lee el Excel de TouchBistro, manda el mail y le pasa los números a esta app.</p>
+      <p><b>El resto, de Shares:</b> la app trae sola los cierres de caja de cada local y los guarda (no consulta Shares cada vez que alguien entra). Europa también recibe el robot de los mails como respaldo.</p>
+      <p><b>Venta neta</b> (sin impuestos) en Estados Unidos y Europa (Europa: bruto dividido por 1,10, igual que en el mail). <b>Argentina, Uruguay, Chile y Paraguay:</b> venta bruta, con IVA, como en Shares.</p>
       <p><b>Año anterior:</b> misma fecha del calendario (el 5 de marzo contra el 5 de marzo), no el mismo día de la semana. Si al año anterior le faltan días, la variación lleva un <b>*</b>; si no hay ventas para comparar, dice “sin comparable”.</p>
     </div></div>
     <div class="panel panel-pad guia-txt" style="margin-top:16px"><p><b>Buscar:</b> <kbd>Ctrl</kbd> <kbd>K</kbd> y escribís el nombre de un local para filtrar las tablas. <b>Gráficos:</b> pasá el mouse (o tocá) una barra para ver el detalle.</p></div>`;
