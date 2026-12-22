@@ -310,6 +310,9 @@ function ponerRegiones(lista) {
   S.regiones = Array.isArray(lista) ? lista : [];
   if (!S.regiones.some(r => r.id === S.region)) S.region = S.regiones[0]?.id || '';
 }
+// 1.6.1: nombre de la moneda para los títulos (antes todo lo que no era euro decía "dólares")
+const NOM_MONEDA = { USD: 'dólares', EUR: 'euros', ARS: 'pesos', UYU: 'pesos uruguayos', CLP: 'pesos chilenos', PYG: 'guaraníes' };
+const nomMoneda = () => NOM_MONEDA[reg().moneda] || reg().moneda;
 const SIMBOLO = { USD: 'US$', EUR: '€', ARS: '$', UYU: '$U', CLP: 'CLP$', PYG: '₲' };
 const fmtCache = new Map();
 function money(v, { dec = 0 } = {}) {
@@ -547,11 +550,11 @@ function prepararTablasLargas(raiz) {
 }
 let tlPend = false;
 new MutationObserver(() => { if (tlPend) return; tlPend = true; queueMicrotask(() => { tlPend = false; const v = document.getElementById('vista'); if (v) prepararTablasLargas(v); }); }).observe(document.documentElement, { childList: true, subtree: true });
-// Tocar un local en cualquier tabla abre su ficha
-document.addEventListener('click', (e) => {
-  const tr = e.target.closest && e.target.closest('#vista tr[data-ir]');
-  if (tr) location.hash = '#/local/' + encodeURIComponent(tr.dataset.ir);
-});
+// Tocar un local en cualquier tabla, ranking o gráfico de barras abre su ficha (con el teclado: Enter)
+const irLocal = (x) => { location.hash = '#/local/' + encodeURIComponent(x.dataset.ir || x.dataset.local); };
+const SEL_IR = '#vista [data-ir], #vista .hm-f[data-local], #vista .mx-f[data-local]';
+document.addEventListener('click', (e) => { const x = e.target.closest && e.target.closest(SEL_IR); if (x) irLocal(x); });
+document.addEventListener('keydown', (e) => { if (e.key !== 'Enter' || !e.target.matches?.(SEL_IR) || e.target.tagName === 'BUTTON') return; e.preventDefault(); irLocal(e.target); });
 const sinTilde = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 
 function vistaSinRegion() {
@@ -801,7 +804,7 @@ async function vistaInicio(el) {
   const rk = Object.keys(pl.actual || {}).map(l => ({ l, a: pl.actual[l]?.venta || 0, b: pl.anterior?.[l]?.venta || 0 })).filter(x => x.a > 0);
   const mejores = [...rk].sort((x, y) => y.a - x.a).slice(0, 5);
   const caen = rk.filter(x => x.b > 0).map(x => ({ ...x, v: x.a / x.b - 1 })).filter(x => x.v < 0).sort((x, y) => x.v - y.v).slice(0, 5);
-  const filaR = (x, i, conVar) => `<div class="an-tf in-tf" data-local="${esc(x.l)}" data-ir="${esc(x.l)}" role="link" tabindex="0"><span class="an-pos ${i === 0 && !conVar ? 'oro' : ''}">${i + 1}</span><b>${esc(x.l)}</b><span class="num" title="${money(x.a)}">${x.a >= 1e7 ? moneyCorto(x.a) : money(x.a)}</span><span class="num">${x.b > 0 ? variacion(x.a, x.b, { chico: true, completo: t.mes.anterior.completo }) : '<span class="var nd chico">nuevo</span>'}</span></div>`;
+  const filaR = (x, i, conVar) => `<div class="an-tf in-tf" data-local="${esc(x.l)}" data-ir="${esc(x.l)}" role="link" tabindex="0"><span class="an-pos ${i === 0 && !conVar ? 'oro' : ''}">${i + 1}</span><b>${esc(x.l)}</b><span class="num" title="${money(x.a)}">${x.a >= 1e7 ? moneyCorto(x.a) : money(x.a)}</span><span class="num">${x.b > 0 ? variacion(x.a, x.b, { chico: true, completo: t.mes.anterior.completo }) : `<span class="var nd chico">${mB > 0 ? 'nuevo' : 'sin comparable'}</span>`}</span></div>`;
   const rankings = rk.length >= 4 ? `<div class="dos in-rk">
       <div class="panel"><div class="panel-titulo"><h2>Los que más venden en ${esc(nomMesL)}</h2></div><div class="panel-pad">${mejores.map((x, i) => filaR(x, i)).join('')}</div></div>
       <div class="panel"><div class="panel-titulo"><h2>Los que más caen en ${esc(nomMesL)}</h2></div><div class="panel-pad">${caen.length ? caen.map((x, i) => filaR(x, i, true)).join('') : `<div class="vacio">${mB > 0 ? 'Ningún local vende menos que el año pasado.' : 'Hace falta el año anterior para comparar.'}</div>`}</div></div></div>` : '';
@@ -1006,7 +1009,7 @@ async function vistaMeses(el) {
   };
   el.innerHTML = `<div class="encabezado"><div><h1>Mes a mes</h1><p>Los últimos 12 meses de cada local de ${esc(reg().nombre)}. El mes en curso va hasta el último día cargado.</p></div>
       <div class="acciones"><button class="btn" id="b-csv">${ICO.download}Bajar a Excel</button></div></div>
-    <div class="panel"><div class="panel-titulo"><h2>${{ venta: `Venta en ${reg().moneda === 'EUR' ? 'euros' : 'dólares'}`, var: 'Variación contra el mismo mes del año anterior', tickets: 'Tickets', ticket: `Ticket promedio en ${reg().moneda === 'EUR' ? 'euros' : 'dólares'}` }[modo]}</h2>
+    <div class="panel"><div class="panel-titulo"><h2>${{ venta: `Venta en ${nomMoneda()}`, var: 'Variación contra el mismo mes del año anterior', tickets: 'Tickets', ticket: `Ticket promedio en ${nomMoneda()}` }[modo]}</h2>
         <div class="seg seg-f" id="seg-mm" style="margin:0">${[['venta', 'Venta'], ['var', 'vs. año anterior'], ['tickets', 'Tickets'], ['ticket', 'Ticket prom.']].map(([k, x]) => `<button type="button" data-m="${k}" class="${modo === k ? 'on' : ''}">${x}</button>`).join('')}</div></div>
       <div class="tabla-wrap tabla-scroll tabla-mm"><table><thead><tr><th class="fija">Local</th>${r.meses.map(m => `<th class="num">${esc(nomMes(m.mes))}${m.parcial ? '*' : ''}</th>`).join('')}</tr></thead>
         <tbody>${locs.map(l => `<tr class="click" data-local="${esc(l)}" data-ir="${esc(l)}" title="Ver el detalle de ${esc(l)}"><td class="fija"><b>${esc(l)}</b></td>${r.meses.map(m => `<td class="num">${val(m, l)}</td>`).join('')}</tr>`).join('')}</tbody>
@@ -1244,11 +1247,13 @@ async function vistaProductos(el) {
     const medKg = (() => { const s = pk.map(x => x.kg).sort((a, b) => a - b); return s.length ? s[Math.floor(s.length / 2)] : 0; })();
     const pk2 = pk.filter(x => x.kg >= medKg * 0.1).sort((a, b) => b.p - a.p), fueraPk = pk.filter(x => x.kg < medKg * 0.1);
     const prom = ppk(A) || 0, mxP = Math.max(...pk2.map(x => x.p), 1) * 1.04;
-    const gPk = pk2.length ? ley([['s1', 'Precio del kilo'], ['s2', '10% o más debajo del promedio'], ['ref', `Promedio: ${money(prom)}`]]) + `<div class="kt"><div class="kt-cuerpo">${pk2.map(x => `<div class="kt-f" data-local="${esc(x.l)}" data-ir="${esc(x.l)}"><b title="${esc(x.l)}">${esc(x.l)}</b><div class="kt-pista"><i class="${x.p <= prom * 0.9 ? 's2' : 's1'}" style="width:${(x.p / mxP * 100).toFixed(2)}%"></i><em style="left:${(prom / mxP * 100).toFixed(2)}%"></em></div><span>${money(x.p)}</span></div>`).join('')}</div></div>${fueraPk.length ? `<p class="nota-tabla">No se muestran por vender muy pocos kilos: ${esc(fueraPk.map(x => x.l).join(', '))}.</p>` : ''}` : '<div class="vacio">Sin datos de helado en el período.</div>';
+    const gPk = pk2.length ? ley([['s1', 'Cobrado por kilo'], ['s2', '10% o más debajo del promedio'], ['ref', `Promedio: ${money(prom)}`]]) + `<div class="kt"><div class="kt-cuerpo">${pk2.map(x => `<div class="kt-f" role="link" tabindex="0" data-local="${esc(x.l)}" data-ir="${esc(x.l)}"><b title="${esc(x.l)}">${esc(x.l)}</b><div class="kt-pista"><i class="${x.p <= prom * 0.9 ? 's2' : 's1'}" style="width:${(x.p / mxP * 100).toFixed(2)}%"></i><em style="left:${(prom / mxP * 100).toFixed(2)}%"></em></div><span>${money(x.p)}</span></div>`).join('')}</div></div>${fueraPk.length ? `<p class="nota-tabla">No se muestran por vender muy pocos kilos: ${esc(fueraPk.map(x => x.l).join(', '))}.</p>` : ''}` : '<div class="vacio">Sin datos de helado en el período.</div>';
     // Kilos de helado por día, este año contra el anterior
     const sumDia = (m) => r.dias.map((_, i) => locs.reduce((a, l) => a + (m?.[l.local]?.[i] || 0), 0));
     const kA = sumDia(r.kg_dia), kB = sumDia(r.kg_dia_ant), hayKB = kB.some(v => v > 0);
-    const gKg = r.dias.length >= 2 ? grafAn({ tipo: 'lineas', alto: 220, etqs: r.dias.map(d => String(+d.slice(8))), fmtY: (v) => num(v) + ' kg', ml: 70,
+    // Al lado de la lista de locales, el gráfico toma su mismo alto (la lista llega hasta 560 px); en una sola columna, el alto normal
+    const altoKg = innerWidth > 1100 ? Math.max(240, Math.min(560, pk2.length * 25.5) + 30) : 240;
+    const gKg = r.dias.length >= 2 ? grafAn({ tipo: 'lineas', alto: Math.round(altoKg), etqs: r.dias.map(d => String(+d.slice(8))), fmtY: (v) => num(v) + ' kg', ml: 70,
       ley: [['s1', 'Este año'], ...(hayKB ? [['sg punteo', 'Año anterior']] : [])], series: [...(hayKB ? [{ c: 'sg', dash: 'punteo', datos: kB.map(v => v || null) }] : []), { c: 's1', datos: kA.map(v => v || null), relleno: true }],
       aria: `Kilos de helado por día: ${kgFmt(kgA)} en el período.`,
       tip: (i) => `<b>${esc(diaCorto(r.dias[i]))} ${esc(fechaLarga(r.dias[i]))}</b><div><i class="lz s1"></i>${kgFmt(kA[i])}</div>${hayKB ? `<div><i class="lz sg"></i>Año anterior ${kgFmt(kB[i])}</div>` : ''}${kA[i] && kB[i] ? `<div class="tv">${variacion(kA[i], kB[i], { chico: true })}</div>` : ''}` }) : '<div class="vacio">Elegí al menos dos días para ver la evolución.</div>';
@@ -1261,7 +1266,7 @@ async function vistaProductos(el) {
     c.innerHTML = `${head}
       <section class="panel" id="pr-det" style="margin-top:16px">${det(S.pCat)}</section>
       <div class="an-grid" style="margin-top:16px">
-        <section class="panel an-card"><div class="panel-titulo"><h2>Precio del kilo por local</h2></div><div class="panel-pad"><p class="an-sub">Cuánto se cobra en promedio el kilo de helado en cada local. La línea punteada es el promedio.</p>${gPk}</div></section>
+        <section class="panel an-card pr-kilo"><div class="panel-titulo"><h2>Cuánto se cobra por kilo en cada local</h2></div><div class="panel-pad"><p class="an-sub">Todo lo cobrado por helado dividido por los kilos vendidos, sin importar el tamaño. No es el precio de lista: un local que vende más tamaños chicos da un valor más alto. Tocá un local para ver su detalle.</p>${gPk}</div></section>
         <section class="panel an-card"><div class="panel-titulo"><h2>Kilos de helado por día</h2></div><div class="panel-pad"><p class="an-sub">Kilos vendidos cada día, contra el mismo día del año anterior.</p>${gKg}</div></section>
       </div>
       ${tabla}`;
