@@ -1578,16 +1578,17 @@ async function vistaProductos(el) {
 //  2.0.0: MEDIOS DE COBRO — cada medio es un gusto de un helado: la bocha es más grande cuanto más pesa en la venta.
 //  Reemplaza a Control de caja, Gastos e ingresos e Informes Z. GET /api/cobros trae 24 meses por local: todo lo demás se calcula acá, sin más pedidos.
 // ===========================================================================
+// Confirmado por Shares (23/12): operaciones_online = PedidosYa pagado en la aplicación; efectivo_online = PedidosYa pagado en efectivo (el repartidor lo paga en la caja al retirar).
 const COBROS = [
   { k: 'tarjeta', n: 'Tarjeta', f: 'con tarjeta', c: '#93b45f', o: '#7b9c49', t: '#1c1b16' },
-  { k: 'operaciones_online', n: 'Online', f: 'por ventas online', c: '#dd7389', o: '#c65a71', t: '#1c1b16' },
+  { k: 'operaciones_online', n: 'PedidosYa', f: 'por PedidosYa', c: '#dd7389', o: '#c65a71', t: '#1c1b16' },
   { k: 'efectivo', n: 'Efectivo', f: 'en efectivo', c: '#e8b566', o: '#d29b45', t: '#1c1b16' },
   { k: 'mercado_pago', n: 'Mercado Pago', f: 'con Mercado Pago', c: '#7dbbe4', o: '#5fa2d0', t: '#1c1b16' },
-  { k: 'efectivo_online', n: 'Efectivo online', f: 'en efectivo por ventas online', c: '#7a5140', o: '#5f3c2d', t: '#ffffff' },
+  { k: 'efectivo_online', n: 'PedidosYa en efectivo', l2: ['PedidosYa', 'en efectivo'], f: 'en efectivo por PedidosYa', c: '#7a5140', o: '#5f3c2d', t: '#ffffff' },
 ];
 // 2.1.2: en Argentina tarjeta, QR y Mercado Pago van juntos: el mismo pago puede quedar registrado de las dos formas y solo la suma es confiable.
 // Lo registrado como Mercado Pago queda como dato en la Tabla y en el Excel. Si Shares los separa bien, se quita COBROS_AR.
-const COBROS_AR = [{ ...COBROS[0], ks: ['tarjeta', 'mercado_pago'], n: 'Tarjeta, QR y Mercado Pago', f: 'con tarjeta, QR o Mercado Pago' }, COBROS[1], COBROS[2], COBROS[4]];
+const COBROS_AR = [{ ...COBROS[0], ks: ['tarjeta', 'mercado_pago'], l2: ['Tarjeta, QR y', 'Mercado Pago'], n: 'Tarjeta, QR y Mercado Pago', f: 'con tarjeta, QR o Mercado Pago' }, COBROS[1], COBROS[2], COBROS[4]];
 let conoN = 0;
 // Un helado en un recuadro de W x H. partes: [{ p: 0..100, c, o, t }], de abajo hacia arriba. El alto total es siempre el mismo.
 function heladoSvg(partes, { W = 300, H = 430, detalle = true, sel = null, cls = '', etiqueta = '' } = {}) {
@@ -1677,7 +1678,7 @@ async function vistaCobros(el) {
     const pintar = (w) => { W = w; ch = w < 620; const izq = ch ? 14 : JUNTOS ? 134 : 128, carril = ch ? 92 : 84, mxP = Math.max(...ls.flatMap(l => cs.map(x => l.p[x.q]))), tope = mxP > 80 ? 100 : mxP > 60 ? 80 : 60; alto = cs.length * carril + 26; X = (p) => izq + p / tope * (W - izq - 16);
       const mxT = Math.max(...ls.map(l => l.t)), md = carril / 2 - (ch ? 16 : 8); pts = [];
       const fondo = cs.map((x, k) => { const yc = k * carril + carril / 2 + (ch ? 8 : 0), us = []; for (const l of ls) { const r1 = (ch ? 2.5 : 3.5) + Math.sqrt(l.t / mxT) * (ch ? 3 : 4.5), px = X(l.p[x.q]); let y = 0; for (let a = 0; a < 50; a++) { y = (a % 2 ? 1 : -1) * Math.ceil(a / 2) * 3; if (Math.abs(y) > md) { y = ((us.length * 7) % (2 * md)) - md; break; } if (!us.some(u => (u.x - px) ** 2 + (u.y - y) ** 2 < (u.r + r1) ** 2 * 0.8)) break; } us.push({ x: px, y, r: r1 }); pts.push({ n: l.n, x: px, y: yc + y, r: r1, c: x.c, p: l.p[x.q] }); }
-        const xr = X(red.p[x.q]).toFixed(1); return `${!ch && x.n.length > 18 ? `<text class="cb-car" y="${yc - 4}">Tarjeta, QR y</text><text class="cb-car" y="${yc + 14}">Mercado Pago</text>` : `<text class="cb-car" x="0" y="${ch ? k * carril + 14 : yc + 5}">${x.n}</text>`}<path class="cb-red" d="M${xr} ${yc - md}V${yc + md}"/>`; }).join('');
+        const xr = X(red.p[x.q]).toFixed(1); return `${!ch && x.l2 ? `<text class="cb-car" y="${yc - 4}">${x.l2[0]}</text><text class="cb-car" y="${yc + 14}">${x.l2[1]}</text>` : `<text class="cb-car" x="0" y="${ch ? k * carril + 14 : yc + 5}">${x.n}</text>`}<path class="cb-red" d="M${xr} ${yc - md}V${yc + md}"/>`; }).join('');
       const eje = Array.from({ length: tope / 20 + 1 }, (_, k) => k * 20).map(p => `<path class="g-grid" d="M${X(p).toFixed(1)} 4V${alto - 24}"/><text class="g-eje" x="${X(p).toFixed(1)}" y="${alto - 6}" text-anchor="middle">${p}%</text>`).join('');
       lz.innerHTML = `<svg width="${W}" height="${alto}" viewBox="0 0 ${W} ${alto}" role="img" aria-label="Porcentaje de cada medio de cobro en cada local">${eje}${fondo}${pts.map(p => `<circle class="cb-pt" cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="${p.r.toFixed(1)}" fill="${p.c}" data-n="${esc(p.n)}"><title>${esc(p.n)}</title></circle>`).join('')}<g class="cb-marca"></g></svg>`; local(); };
     const elegir = (n) => { if (n && n !== E.loc) { E.loc = n; local(); } };
@@ -1952,7 +1953,7 @@ function htmlAnalisis(r) {
   // 9) Cómo se cobra
   const JUN9 = S.region === 'AR', CL9 = JUN9 ? ['s1', 's2', 's4', 'sg'] : ['s1', 's2', 's3', 's4', 'sg'];   // Argentina: tarjeta, QR y Mercado Pago juntos (ver COBROS_AR)
   const c9 = ult12.map(m => { const v = MG(m, 'v') || 0, tj = MG(m, 'tj'), ef = MG(m, 'ef'), mp = MG(m, 'mp'), on = MG(m, 'on'); const x = v > 0 ? [tj / v, ef / v, mp / v, on / v, Math.max(0, 1 - (tj + ef + mp + on) / v)] : [null, null, null, null, null]; return !JUN9 ? x : [v > 0 ? x[0] + x[2] : null, x[1], x[3], x[4]]; });
-  const NOM9 = JUN9 ? ['Tarjeta, QR y Mercado Pago', 'Efectivo', 'Online', 'Otros'] : ['Tarjeta', 'Efectivo', 'Mercado Pago', 'Online', 'Otros'];
+  const NOM9 = JUN9 ? ['Tarjeta, QR y Mercado Pago', 'Efectivo', 'PedidosYa', 'Otros'] : ['Tarjeta', 'Efectivo', 'Mercado Pago', 'PedidosYa', 'Otros'];
   const g9 = grafAn({ tipo: 'apiladas', alto: 230, min: 0, max: 1, etqs: ult12.map(etqMes), fmtY: (v) => Math.round(v * 100) + '%',
     ley: NOM9.map((t, i) => [CL9[i], t]), series: NOM9.map((t, i) => ({ c: CL9[i], datos: c9.map(x => x[i]) })),
     aria: 'Participación de cada medio de cobro, mes a mes.',
