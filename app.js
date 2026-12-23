@@ -41,7 +41,6 @@ const S = {
   regiones: [], region: '', q: '',
   vi: 'mes',       // Inicio: tabla por local del último día, del mes o del año
   fp: null,        // filtros de Comparar períodos
-  mm: 'venta',     // Mes a mes: qué dato se muestra
   ultimo: {},      // último día cargado por región
 };
 try { S.token = localStorage.getItem('ventas_token'); S.region = localStorage.getItem('ventas_region') || ''; } catch { /* sin storage */ }
@@ -1093,29 +1092,182 @@ function agruparPorMes(diario) {
 //  MES A MES (por local)
 // ---------------------------------------------------------------------------
 const urlMeses = (region = S.region) => `/api/meses?region=${region}`;
+// ===========================================================================
+//  1.9.0: MES A MES — la ola (locales de siempre y aperturas), el mosaico (todos los locales) y la carrera (ranking).
+//  La medida elegida arriba (venta, tickets o ticket promedio) manda en las tres vistas. Estado en S.m2: se conserva al actualizar por detrás.
+// ===========================================================================
+const MM_MED = [['venta', 'Venta'], ['tickets', 'Tickets'], ['ticket', 'Ticket promedio']];
+const estMeses = () => { if (!S.m2 || S.m2.region !== S.region) S.m2 = { met: 'venta', vista: 'ola', color: 'var', orden: 'venta', tipo: '', q: '', ...(S.m2 ? { met: S.m2.met, vista: S.m2.vista, color: S.m2.color } : {}), region: S.region, i: null, sel: null, car: null }; return S.m2; };
+const medida = (x, met) => !x || (!x.v && !x.t) ? null : met === 'venta' ? x.v : met === 'tickets' ? x.t : x.t ? x.v / x.t : null;
+// Una medida escrita entera ("$ 16.903 M") o corta para un cuadrito ("375"); div es la escala de la región
+const txtMed = (v, met) => v == null ? '—' : met === 'tickets' ? num(v) : met === 'ticket' ? money(v, { dec: v < 1000 ? 2 : 0 }) : dinero(v);
+const escalaMed = (mx) => mx >= 1e7 ? [1e6, 'millones'] : mx >= 1e4 ? [1e3, 'miles'] : [1, ''];
+function datosMeses(r) {
+  const n = r.meses.length, N = n * 2, parcial = !!r.meses[n - 1]?.parcial, grupo = Object.fromEntries(r.locales.map(l => [l.local, l.grupo || ''])), M = new Map();
+  const de = (l) => { if (!M.has(l)) M.set(l, { n: l, g: grupo[l] || '', v: Array(N).fill(0), t: Array(N).fill(0), pv: 0, pt: 0 }); return M.get(l); };
+  r.locales.forEach(l => de(l.local));
+  r.meses.forEach((m, k) => [['anterior', k], ['actual', n + k]].forEach(([c, i]) => Object.entries(m[c] || {}).forEach(([l, x]) => { const o = de(l); o.v[i] += x.venta; o.t[i] += x.tickets; })));
+  const u = r.meses[n - 1], dias = parcial ? +String(r.ultimo_dia).slice(8) : 0, largo = u ? +finDeMesF(u.mes).slice(8) : 30;
+  // Mes en curso: se compara contra los mismos días del año anterior (lo manda la API); si no está el detalle por día, contra la parte proporcional
+  if (parcial) for (const o of M.values()) { const a = u.anterior_tramo ? u.anterior_tramo[o.n] : null; o.pv = u.anterior_tramo ? a?.venta || 0 : o.v[n - 1] * dias / largo; o.pt = u.anterior_tramo ? a?.tickets || 0 : o.t[n - 1] * dias / largo; }
+  const ls = [...M.values()].filter(o => o.v.some(x => x > 0)); ls.forEach(o => { o.s = o.v.findIndex(x => x > 0); });
+  const s0 = ls.length ? Math.min(...ls.map(o => o.s)) : 0;
+  const claves = [...r.meses.map(m => `${+m.mes.slice(0, 4) - 1}${m.mes.slice(4)}`), ...r.meses.map(m => m.mes)];
+  const suma = (xs, i) => xs.reduce((a, o) => ({ v: a.v + o.v[i], t: a.t + o.t[i] }), { v: 0, t: 0 });
+  const previo = (o, i) => i < n ? null : i === N - 1 && parcial ? { v: o.pv, t: o.pt } : { v: o.v[i - n], t: o.t[i - n] };
+  const sumaPrev = (xs, i) => i < n || !ls.some(o => o.v[i - n] > 0) ? null : xs.reduce((a, o) => { const p = previo(o, i); return { v: a.v + p.v, t: a.t + p.t }; }, { v: 0, t: 0 });
+  const anio = claves[0]?.slice(5) === '01', corto = (k) => nomMes(claves[k]);
+  const grupos = [{ k: 'a', t: 'Los de siempre', xs: ls.filter(o => o.s === s0) }, { k: 'b', t: anio ? 'Abrieron en ' + claves[0].slice(0, 4) : `Abrieron hasta ${corto(n - 1)}`, xs: ls.filter(o => o.s > s0 && o.s < n) }, { k: 'c', t: anio ? 'Abrieron en ' + claves[n].slice(0, 4) : `Abrieron desde ${corto(n)}`, xs: ls.filter(o => o.s > s0 && o.s >= n) }].filter((g, i) => !i || g.xs.length);
+  // Variación de un local: solo si el mes de referencia fue completo (no el de su apertura)
+  const vari = (o, i, met) => { const p = previo(o, i); if (!p || !(p.v > 0) || !(o.v[i] > 0) || (o.s > s0 && i - n === o.s)) return null; const a = medida({ v: o.v[i], t: o.t[i] }, met), b = medida(p, met); return a != null && b ? a / b - 1 : null; };
+  return { n, N, parcial, dias, largo, ls, s0, claves, suma, sumaPrev, previo, grupos, vari, uDia: r.ultimo_dia, val: (o, i, met) => medida({ v: o.v[i], t: o.t[i] }, met) };
+}
+const pctM = (v) => pctN(v) + (v >= 0 ? ' más' : ' menos');
+const nomMesMay = (k) => { const t = nomMes(k, true).replace(' ', ' de '); return t[0].toUpperCase() + t.slice(1); };
+let relojMeses = null;
 async function vistaMeses(el) {
-  const r = await api(urlMeses());
-  const modo = S.mm || 'venta';
-  const locs = [...r.locales.map(l => l.local)];
-  r.meses.forEach(m => Object.keys(m.actual || {}).forEach(l => { if (!locs.includes(l)) locs.push(l); }));
-  const val = (m, l) => {
-    const a = l ? m.actual?.[l] : sumaLoc(m.actual), b = l ? m.anterior?.[l] : sumaLoc(m.anterior);
-    if (modo === 'venta') return a ? num(a.venta) : '—';
-    if (modo === 'tickets') return a ? num(a.tickets) : '—';
-    if (modo === 'ticket') return a && a.tickets ? (a.venta / a.tickets).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '—';
-    return a ? variacion(a.venta, b?.venta, { chico: true }) : '—';
+  clearInterval(relojMeses);
+  const r = await api(urlMeses()), E = estMeses(), D = datosMeses(r);
+  if (!D.ls.length) { el.innerHTML = `<div class="encabezado"><div><h1>Mes a mes</h1></div></div><div class="panel"><div class="vacio"><span class="grande">Todavía no hay ventas de ${esc(reg().nombre)}</span></div></div>`; return; }
+  if (E.i == null || E.i < D.s0 || E.i >= D.N) E.i = D.parcial && D.N - 2 >= D.s0 ? D.N - 2 : D.N - 1;
+  const hayCarrera = D.ls.filter(o => o.v[D.N - 1] > 0).length > 2; if (!hayCarrera) E.vista = 'ola';
+  el.innerHTML = `<div class="encabezado"><div><h1>Mes a mes</h1><p>Venta, tickets y ticket promedio de ${esc(reg().nombre)}, mes por mes y local por local${notaIva()}.</p></div>
+      <div class="acciones">${hayCarrera ? `<div class="seg seg-f mm-vista" id="mm-vista"><button type="button" data-v="ola" class="${E.vista === 'ola' ? 'on' : ''}">Evolución</button><button type="button" data-v="car" class="${E.vista === 'car' ? 'on' : ''}">Carrera</button></div>` : ''}<button class="btn" id="b-csv">${ICO.download}Bajar a Excel</button></div></div>
+    <section class="panel mm-cab"><div class="mm-mes"><h2 id="mm-nom"></h2><p id="mm-frase"></p></div><div class="mm-kpis" id="mm-kpis" role="group" aria-label="Elegir la medida"></div></section><div id="mm-c"></div>`;
+  const c = $('#mm-c', el), prop = D.ls.map(o => o.n);
+  const cab = () => {
+    const i = E.i, T = D.suma(D.ls, i), P = D.sumaPrev(D.ls, i), ab = D.ls.filter(o => o.s === i && o.s > D.s0).map(o => o.n), enCurso = D.parcial && i === D.N - 1;
+    $('#mm-nom', el).textContent = nomMesMay(D.claves[i]) + (enCurso ? `, hasta el ${D.dias}` : '');
+    $('#mm-frase', el).textContent = `${!P ? 'No hay datos del año anterior para comparar.' : enCurso ? 'Comparado con los mismos días del año anterior.' : `Comparado con ${nomMes(D.claves[i - D.n], true).replace(' ', ' de ')}.`}${ab.length ? ` ${ab.length === 1 ? 'Empezó a vender' : 'Empezaron a vender'} ${listaY(ab.length > 7 ? [...ab.slice(0, 6), `${ab.length - 6} más`] : ab)}.` : ''}`;
+    $('#mm-kpis', el).innerHTML = MM_MED.map(([k, t]) => { const a = medida(T, k), b = medida(P, k), d = a != null && b ? a / b - 1 : null;
+      return `<button type="button" data-k="${k}" class="${E.met === k ? 'on' : ''}" aria-pressed="${E.met === k}"><span>${t}</span><strong>${txtMed(a, k)}</strong><small class="${d == null ? '' : d < 0 ? 'men' : 'mas'}">${d == null ? 'Sin comparación' : pctM(d)}</small></button>`; }).join('');
   };
-  el.innerHTML = `<div class="encabezado"><div><h1>Mes a mes</h1><p>Los últimos 12 meses de cada local de ${esc(reg().nombre)}. El mes en curso va hasta el último día cargado.</p></div>
-      <div class="acciones"><button class="btn" id="b-csv">${ICO.download}Bajar a Excel</button></div></div>
-    <div class="panel"><div class="panel-titulo"><h2>${{ venta: `Venta en ${nomMoneda()}`, var: 'Variación contra el mismo mes del año anterior', tickets: 'Tickets', ticket: `Ticket promedio en ${nomMoneda()}` }[modo]}</h2>
-        <div class="seg seg-f" id="seg-mm" style="margin:0">${[['venta', 'Venta'], ['var', 'vs. año anterior'], ['tickets', 'Tickets'], ['ticket', 'Ticket prom.']].map(([k, x]) => `<button type="button" data-m="${k}" class="${modo === k ? 'on' : ''}">${x}</button>`).join('')}</div></div>
-      <div class="tabla-wrap tabla-scroll tabla-mm"><table><thead><tr><th class="fija">Local</th>${r.meses.map(m => `<th class="num">${esc(nomMes(m.mes))}${m.parcial ? '*' : ''}</th>`).join('')}</tr></thead>
-        <tbody>${locs.map(l => `<tr class="click" data-local="${esc(l)}" data-ir="${esc(l)}" title="Ver el detalle de ${esc(l)}"><td class="fija"><b>${esc(l)}</b></td>${r.meses.map(m => `<td class="num">${val(m, l)}</td>`).join('')}</tr>`).join('')}</tbody>
-        <tfoot><tr class="tot"><td class="fija"><b>Total</b></td>${r.meses.map(m => `<td class="num">${val(m, null)}</td>`).join('')}</tr></tfoot></table></div>
-      ${r.meses.some(m => m.parcial) ? '<p class="nota-tabla">* Mes en curso, hasta el último día cargado (en “vs. año anterior” se compara contra el mes entero del año anterior: mirá el Inicio o Comparar períodos para el mismo tramo).</p>' : ''}</div>`;
-  $('#seg-mm').onclick = (e) => { const b = e.target.closest('[data-m]'); if (!b || b.dataset.m === S.mm) return; S.mm = b.dataset.m; redibujarYa(() => vistaMeses(el)); };
-  $('#b-csv').onclick = () => exportarMeses(r, locs);
-  const tw = $('.tabla-mm', el); if (tw) tw.scrollLeft = tw.scrollWidth;
+  $('#mm-kpis', el).onclick = (e) => { const b = e.target.closest('[data-k]'); if (!b || b.dataset.k === E.met) return; E.met = b.dataset.k; cab(); cuerpo(); };
+  const v = $('#mm-vista', el); if (v) v.onclick = (e) => { const b = e.target.closest('[data-v]'); if (!b || b.dataset.v === E.vista) return; E.vista = b.dataset.v; $$('button', v).forEach(x => x.classList.toggle('on', x === b)); clearInterval(relojMeses); cuerpo(); };
+  const cuerpo = () => { clearInterval(relojMeses); if (E.vista === 'car') verCarrera(c, D, E); else verOla(c, D, E, cab); filtrarLocales(); };
+  cab(); cuerpo();
+  $('#b-csv').onclick = () => exportarMeses(r, prop);
+}
+const alAncho = (nodo, f) => { let w = 0; const g = () => { const x = Math.round(nodo.clientWidth); if (x && x !== w) { w = x; f(x); } }; g(); if (window.ResizeObserver) { const o = new ResizeObserver(() => nodo.isConnected ? g() : o.disconnect()); o.observe(nodo); } };
+// ---- La ola y el mosaico ----
+function verOla(c, D, E, cab) {
+  const { met } = E, nomMed = { venta: 'La venta', tickets: 'Los tickets', ticket: 'El ticket promedio' }[met];
+  c.innerHTML = `<section class="panel mm-ola"><div class="cl-tit con"><div><h2>${nomMed}, ${met === 'ticket' ? 'grupo por grupo' : 'separad' + (met === 'venta' ? 'a' : 'os') + ' por antigüedad del local'}</h2><p>${met === 'ticket' ? 'El promedio no se suma: cada línea es un grupo y la negra, el total.' : 'De dónde sale el total de cada mes.'} Los círculos indican cuántos locales empezaron a vender ese mes.</p></div><button type="button" class="btn" id="mm-play">Ver la película</button></div>
+      <div class="mm-capas" id="mm-capas"></div><div class="mm-des"><div class="mm-lienzo" id="mm-lienzo"></div><div class="mm-meses" id="mm-meses">${D.claves.map((k, i) => `<button type="button" data-i="${i}" ${i < D.s0 ? 'disabled' : ''} aria-label="${esc(nomMes(k, true))}">${MESES_C[+k.slice(5) - 1]}<small>${k.slice(2, 4)}</small></button>`).join('')}</div></div></section>
+    <section class="panel mm-mos" id="mm-mos"></section>`;
+  const lz = $('#mm-lienzo', c), H = 320, base = 312; let W = 0;
+  const serie = (xs) => D.claves.map((_, i) => medida(D.suma(xs, i), met) || 0), tot = serie(D.ls), ac = [];
+  if (met !== 'ticket') D.grupos.forEach((g, k) => { const s = serie(g.xs); ac.push(s.map((x, i) => x + (k ? ac[k - 1][i] : 0))); });
+  const ind = met === 'ticket' ? D.grupos.map(g => serie(g.xs)) : [], pos = [...tot, ...ind.flat()].filter(x => x > 0), mx = Math.max(...pos) * 1.12, mn = met === 'ticket' ? Math.min(...pos) * 0.85 : 0;
+  const X = (i) => (i + 0.5) * W / D.N, Y = (x) => base - (x - mn) / (mx - mn || 1) * (base - 12);
+  const curva = (a, d, h, ini) => { let s = ''; const p = Math.sign(h - d) || 1; for (let i = d; p > 0 ? i <= h : i >= h; i += p) { const m = (X(i) + X(i - p)) / 2; s += i === d ? `${ini}${X(i).toFixed(1)} ${Y(a[i]).toFixed(1)}` : `C${m.toFixed(1)} ${Y(a[i - p]).toFixed(1)} ${m.toFixed(1)} ${Y(a[i]).toFixed(1)} ${X(i).toFixed(1)} ${Y(a[i]).toFixed(1)}`; } return s; };
+  const tramo = (a) => { let s = '', ab = false; for (let i = D.s0; i < D.N; i++) { if (!(a[i] > 0)) { ab = false; continue; } if (!ab) s += `M${X(i).toFixed(1)} ${Y(a[i]).toFixed(1)}`; else { const m = ((X(i) + X(i - 1)) / 2).toFixed(1); s += `C${m} ${Y(a[i - 1]).toFixed(1)} ${m} ${Y(a[i]).toFixed(1)} ${X(i).toFixed(1)} ${Y(a[i]).toFixed(1)}`; } ab = true; } return s; };
+  const dibujar = () => {
+    const paso = [1, 2, 2.5, 5, 10].map(q => q * 10 ** Math.floor(Math.log10((mx - mn) / 3))).find(q => (mx - mn) / q <= 4) || (mx - mn) / 3;
+    let s = ''; for (let g = Math.ceil((mn || paso) / paso) * paso; g < mx * 0.97; g += paso) s += `<path class="g-grid" d="M0 ${Y(g).toFixed(1)}H${W}"/><text class="g-eje mm-eje" x="2" y="${(Y(g) - 5).toFixed(1)}">${esc(txtMed(g, met))}</text>`;
+    const ult = D.N - 1;
+    if (met === 'ticket') { D.grupos.forEach((g, k) => { s += `<path class="mm-l mm-${g.k}" d="${tramo(ind[k])}"/>`; }); s += `<path class="mm-l mm-tot" d="${tramo(tot)}"/>`; }
+    else D.grupos.forEach((g, k) => { s += `<path class="mm-p mm-${g.k}" d="${curva(ac[k], D.s0, ult, 'M')}${k ? curva(ac[k - 1], ult, D.s0, 'L') : `L${X(ult).toFixed(1)} ${base}L${X(D.s0).toFixed(1)} ${base}`}Z"/>`; });
+    for (let i = D.s0 + 1; i < D.N; i++) { const q = D.ls.filter(o => o.s === i); if (q.length) { const y = Math.max(13, Y(Math.max(tot[i], ...ind.map(a => a[i]))) - 19); s += `<g class="mm-pin"><title>${esc(q.map(o => o.n).join(', '))}</title><circle cx="${X(i).toFixed(1)}" cy="${y.toFixed(1)}" r="11"/><text x="${X(i).toFixed(1)}" y="${(y + 4).toFixed(1)}" text-anchor="middle">${q.length}</text></g>`; } }
+    lz.innerHTML = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(nomMed)} de ${esc(nomMes(D.claves[D.s0], true))} a ${esc(nomMes(D.claves[ult], true))}">${s}<line class="mm-cur" y2="${base}"/><circle class="mm-cp" r="6"/></svg>`;
+    cursor();
+  };
+  const cursor = () => {
+    const i = E.i, l = $('.mm-cur', lz), p = $('.mm-cp', lz); if (!l) return;
+    l.setAttribute('x1', X(i)); l.setAttribute('x2', X(i)); l.setAttribute('y1', Y(tot[i])); p.setAttribute('cx', X(i)); p.setAttribute('cy', Y(tot[i]));
+    $$('#mm-meses button', c).forEach((b, k) => { b.classList.toggle('on', k === i); b.setAttribute('aria-pressed', k === i); });
+    const T = tot[i], bm = medida(D.suma(D.grupos[0].xs, i), met);
+    $('#mm-capas', c).innerHTML = D.grupos.map((g, k) => { const a = medida(D.suma(g.xs, i), met), pr = k ? null : medida(D.sumaPrev(g.xs, i), met), d = a != null && pr ? a / pr - 1 : null;
+      const nota = a == null ? 'Todavía ninguno.' : !k ? (d == null ? `${num(g.xs.length)} locales que ya vendían en ${nomMes(D.claves[D.s0], true)}.` : `${pctM(d)} que un año antes.`) : met === 'ticket' ? (bm ? `${pctM(a / bm - 1)} que los de siempre.` : '') : `${pctN(a / T)} del total del mes.`;
+      return `<div class="mm-g mm-${g.k}"><span>${esc(g.t)}</span><strong>${txtMed(a, met)}</strong><small>${nota}</small></div>`; }).join('');
+  };
+  const elegir = (i) => { if (i === E.i || i < D.s0 || i >= D.N) return; E.i = i; cab(); cursor(); };
+  alAncho(lz, (w) => { W = w; dibujar(); });
+  const des = $('.mm-des', c); des.scrollLeft = des.scrollWidth;
+  const parar = () => { clearInterval(relojMeses); relojMeses = null; const b = $('#mm-play', c); if (b) b.textContent = 'Ver la película'; };
+  const en = (e) => { parar(); elegir(Math.floor((e.clientX - lz.getBoundingClientRect().left) / (W / D.N))); };
+  lz.onpointermove = (e) => { if (e.pointerType === 'mouse' && !relojMeses) en(e); }; lz.onclick = en;
+  $('#mm-meses', c).onclick = (e) => { const b = e.target.closest('[data-i]'); if (b) { parar(); elegir(+b.dataset.i); } };
+  $('#mm-play', c).onclick = (e) => { if (relojMeses) return parar(); e.currentTarget.textContent = 'Pausar'; elegir(D.s0);
+    relojMeses = setInterval(() => { if (!lz.isConnected) return clearInterval(relojMeses); if (E.i >= D.N - 1) return parar(); elegir(E.i + 1); const b = $(`#mm-meses [data-i="${E.i}"]`, c); if (des.scrollWidth > des.clientWidth) des.scrollLeft = b.offsetLeft - des.clientWidth / 2; }, 650); };
+  verMosaico($('#mm-mos', c), D, E);
+}
+const COL_VAR = (v) => v == null ? 'sn' : v >= 0.4 ? 'm3' : v >= 0.15 ? 'm2' : v >= 0.03 ? 'm1' : v > -0.03 ? 'ig' : v > -0.15 ? 'p1' : 'p2';
+const COL_MEJ = (v) => v >= 0.92 ? 'm3' : v >= 0.75 ? 'm2' : v >= 0.5 ? 'm1' : 'ig';
+function verMosaico(c, D, E) {
+  const { met } = E, u = D.N - 1, ref = D.parcial ? u - 1 : u, hayTipos = new Set(D.ls.map(o => o.g).filter(Boolean)).size > 1;
+  const val = (o, i) => o.v[i] > 0 ? D.val(o, i, met) : null, ritmo = (o, i) => { const x = val(o, i); return x == null ? null : i === u && D.parcial && met !== 'ticket' ? x / D.dias * D.largo : x; };
+  const [div, uni] = escalaMed(Math.max(...D.ls.map(o => val(o, ref) || 0))), corto = (x) => { const q = x / div; return q.toLocaleString('es-AR', { maximumFractionDigits: q < 100 && div > 1 || q < 100 && met === 'ticket' ? 1 : 0 }); };
+  const act = D.ls.filter(o => o.v.slice(D.n).some(x => x > 0));
+  c.innerHTML = `<div class="cl-tit con"><div><h2>Todos los locales de un vistazo</h2><p id="mo-sub"></p></div><div class="seg seg-f" id="mo-col">${[['var', 'Contra el año anterior'], ['mejor', 'Contra su mejor mes'], ['num', 'Números']].map(([k, t]) => `<button type="button" data-k="${k}">${t}</button>`).join('')}</div></div>
+    <div class="mo-filtros">${act.length > 12 ? `<label class="tl-buscar">${ICO.search}<input type="search" id="mo-q" placeholder="Buscar local" aria-label="Buscar local" value="${esc(E.q)}"></label>` : ''}${hayTipos ? `<div class="seg seg-f" id="mo-tipo">${TIPOS_LOC.map(([k, t]) => `<button type="button" data-t="${k}">${t}</button>`).join('')}</div>` : ''}
+      <label class="mo-ord"><span>Ordenar por</span><select id="mo-orden"><option value="venta">${{ venta: 'Mayor venta', tickets: 'Más tickets', ticket: 'Mayor ticket promedio' }[met]}</option><option value="sube">Los que más crecen</option><option value="baja">Los que más caen</option><option value="nombre">Nombre</option></select></label></div>
+    <div class="mo-det" id="mo-det"></div><div class="mo-g" id="mo-g"></div><div class="mo-ley" id="mo-ley"></div>`;
+  let cols = 0;
+  const lista = () => { const q = sinTilde(E.q), xs = act.filter(o => (!E.tipo || o.g === E.tipo) && (!q || sinTilde(o.n).includes(q))), k = { venta: o => -(val(o, ref) || 0), sube: o => { const w = D.vari(o, u, met); return w == null ? 1e9 : -w; }, baja: o => { const w = D.vari(o, u, met); return w == null ? 1e9 : w; } }[E.orden];
+    return k ? xs.map(o => [k(o), o]).sort((a, b) => a[0] - b[0]).map(x => x[1]) : xs.sort((a, b) => a.n.localeCompare(b.n, 'es')); };
+  const cabeza = `<div class="mo-f mo-h"><span></span>${D.claves.slice(D.n).map(k => `<span>${MESES_C[+k.slice(5) - 1]}</span>`).join('')}</div>`;
+  const pintar = () => {
+    $$('#mo-col button', c).forEach(b => b.classList.toggle('on', b.dataset.k === E.color)); $$('#mo-tipo button', c).forEach(b => b.classList.toggle('on', b.dataset.t === E.tipo)); $('#mo-orden', c).value = E.orden;
+    $('#mo-sub', c).textContent = { var: 'Porcentaje de cada mes contra el mismo mes del año anterior.', mejor: 'Cada mes como porcentaje del mejor mes de ese local.', num: `${{ venta: 'Venta en ' + nomMoneda(), tickets: 'Tickets', ticket: 'Ticket promedio en ' + nomMoneda() }[met]}${uni ? `, en ${uni}` : ''}. El color es la variación contra el año anterior.` }[E.color] + (D.parcial ? ` ${nomMesMay(D.claves[u]).split(' ')[0]} va hasta el ${D.dias}${E.color === 'num' ? '' : E.color === 'var' ? ' y se compara con los mismos días' : met === 'ticket' ? '' : ' y se proyecta a mes completo'}.` : '');
+    const xs = lista(), alto = Math.ceil(xs.length / cols);
+    const fila = (o) => { const mej = Math.max(...D.claves.slice(D.n).map((_, j) => ritmo(o, D.n + j) || 0));
+      return `<div class="mo-f" data-local="${esc(o.n)}"><a href="#/local/${encodeURIComponent(o.n)}" title="Ver el detalle de ${esc(o.n)}">${esc(o.n)}</a>${D.claves.slice(D.n).map((_, j) => { const i = D.n + j, x = val(o, i); if (x == null) return '<i></i>'; const w = E.color === 'mejor' ? ritmo(o, i) / mej : D.vari(o, i, met);
+        const t = E.color === 'num' ? corto(x) : E.color === 'mejor' ? Math.round(w * 100) : w == null ? '' : w > 2 ? '>200' : (Math.round(w * 100) > 0 ? '+' : Math.round(w * 100) < 0 ? '−' : '') + Math.abs(Math.round(w * 100));
+        return `<button type="button" class="${E.color === 'mejor' ? COL_MEJ(w) : COL_VAR(w)}${E.sel && E.sel[0] === o.n && E.sel[1] === i ? ' sel' : ''}" data-i="${i}" aria-label="${esc(o.n)}, ${esc(nomMes(D.claves[i], true))}">${t}</button>`; }).join('')}</div>`; };
+    $('#mo-g', c).innerHTML = xs.length ? Array.from({ length: Math.min(cols, xs.length) }, (_, k) => `<div>${cabeza}${xs.slice(k * alto, (k + 1) * alto).map(fila).join('')}</div>`).join('') : '<div class="vacio">Ningún local coincide con la búsqueda.</div>';
+    $('#mo-ley', c).innerHTML = (E.color === 'mejor' ? [['m3', 'Cerca de su mejor mes'], ['m2', 'Más del 75%'], ['m1', 'Más de la mitad'], ['ig', 'Menos de la mitad']] : [['m3', 'Más de 40% arriba'], ['m2', '15 a 40% arriba'], ['m1', '3 a 15% arriba'], ['ig', 'Igual'], ['p1', '3 a 15% abajo'], ['p2', 'Más de 15% abajo'], ['sn', 'Sin año anterior completo']]).map(([k, t]) => `<span><i class="${k}"></i>${t}</span>`).join('');
+    filtrarLocales();
+  };
+  const detalle = () => {
+    const o = D.ls.find(x => x.n === E.sel?.[0]), i = E.sel?.[1]; if (!o) return;
+    const mx = Math.max(...D.claves.map((_, k) => val(o, k) || 0)) || 1;
+    $('#mo-det', c).innerHTML = `<div class="mo-q"><a href="#/local/${encodeURIComponent(o.n)}">${esc(o.n)}${ICO.arrow}</a><span>${esc(nomMesMay(D.claves[i]))}${D.parcial && i === u ? `, hasta el ${D.dias}` : ''}</span></div>
+      ${MM_MED.map(([k, t]) => { const w = D.vari(o, i, k); return `<div class="mo-k${k === met ? ' on' : ''}"><span>${k === 'ticket' ? 'Ticket prom.' : t}</span><strong>${txtMed(D.val(o, i, k), k)}</strong><small class="${w == null ? '' : w < 0 ? 'men' : 'mas'}">${w == null ? 'Sin comparación' : pctM(w)}</small></div>`; }).join('')}
+      <div class="mo-b" role="img" aria-label="Los últimos 24 meses">${D.claves.map((_, k) => `<i class="${k === i ? 'x' : k < D.n ? 'a' : ''}" style="height:${((val(o, k) || 0) / mx * 100).toFixed(1)}%"></i>`).join('')}</div>`;
+  };
+  if (!D.ls.some(o => o.n === E.sel?.[0]) && act.length) { const o = lista()[0] || act[0]; let i = ref; while (i > D.n && !(o.v[i] > 0)) i--; E.sel = [o.n, o.v[i] > 0 ? i : u]; }
+  const g = $('#mo-g', c), tomar = (b) => { const f = b.closest('[data-local]'); if (!f || (E.sel && E.sel[0] === f.dataset.local && E.sel[1] === +b.dataset.i)) return; $('.sel', g)?.classList.remove('sel'); b.classList.add('sel'); E.sel = [f.dataset.local, +b.dataset.i]; detalle(); };
+  g.onpointerover = (e) => { if (e.pointerType !== 'mouse') return; const b = e.target.closest('button[data-i]'); if (b) tomar(b); };
+  g.onclick = (e) => { const b = e.target.closest('button[data-i]'); if (b) tomar(b); };
+  g.onfocusin = (e) => { const b = e.target.closest('button[data-i]'); if (b) tomar(b); };
+  $('#mo-col', c).onclick = (e) => { const b = e.target.closest('[data-k]'); if (b) { E.color = b.dataset.k; pintar(); } };
+  const ti = $('#mo-tipo', c); if (ti) ti.onclick = (e) => { const b = e.target.closest('[data-t]'); if (b) { E.tipo = b.dataset.t; pintar(); } };
+  $('#mo-orden', c).onchange = (e) => { E.orden = e.target.value; pintar(); };
+  const qi = $('#mo-q', c); if (qi) qi.oninput = () => { E.q = qi.value.trim(); pintar(); };
+  alAncho(g, (w) => { const k = w >= 860 ? 2 : 1; g.classList.toggle('angosto', k === 2 && w < 1040); if (k !== cols) { cols = k; pintar(); } });
+  detalle();
+}
+// ---- La carrera: puesto de cada local, mes a mes ----
+function verCarrera(c, D, E) {
+  const { met } = E, u = D.n - 1, act = D.ls.filter(o => o.v.slice(D.n).some(x => x > 0)), P = new Map(act.map(o => [o.n, Array(D.n).fill(null)]));
+  for (let j = 0; j < D.n; j++) act.filter(o => o.v[D.n + j] > 0).sort((a, b) => D.val(b, D.n + j, met) - D.val(a, D.n + j, met)).forEach((o, k) => { P.get(o.n)[j] = k + 1; });
+  const top = Math.min(15, act.length), fin = act.filter(o => P.get(o.n)[u] && P.get(o.n)[u] <= top).sort((a, b) => P.get(a.n)[u] - P.get(b.n)[u]);
+  const ini = (o) => P.get(o.n).findIndex(x => x);
+  if (!act.some(o => o.n === E.car)) E.car = [...fin].sort((a, b) => (P.get(b.n)[ini(b)] - P.get(b.n)[u]) - (P.get(a.n)[ini(a)] - P.get(a.n)[u]))[0]?.n || act[0].n;
+  const que = { venta: 'vende más', tickets: 'hace más tickets', ticket: 'tiene el ticket promedio más alto' }[met], nuevos = act.some(o => o.s >= D.n && o.s > D.s0);
+  c.innerHTML = `<section class="panel mm-car"><div class="cl-tit con"><div><h2>Quién ${que} cada mes</h2><p>Los primeros ${top} puestos entre ${num(act.length)} locales. Tocá una línea o un nombre para seguirlo.${nuevos ? ` En naranja, los que empezaron a vender desde ${nomMes(D.claves[D.n], true).replace(' ', ' de ')}.` : ''}</p></div>
+      <label class="mo-ord"><span>Seguir a un local</span><select id="ca-loc">${[...act].sort((a, b) => a.n.localeCompare(b.n, 'es')).map(o => `<option value="${esc(o.n)}">${esc(o.n)}</option>`).join('')}</select></label></div>
+    <div class="ca-txt"><h3 id="ca-nom"></h3><p id="ca-fr"></p></div><div class="mm-des"><div class="ca-g"><div id="ca-lz"></div><div class="ca-l" id="ca-l"></div></div></div></section>`;
+  const lz = $('#ca-lz', c), F = 38, H0 = 30, H = H0 + top * F + 6; let W = 0;
+  const X = (j) => 44 + j * (W - 66) / Math.max(1, D.n - 1), Y = (p) => H0 + (Math.min(p, top + 2) - 0.5) * F;
+  const camino = (r) => { let s = '', ab = false; r.forEach((p, j) => { if (!p) { ab = false; return; } const x = X(j).toFixed(1), y = Y(p); if (ab) { const m = ((X(j) + X(j - 1)) / 2).toFixed(1); s += `C${m} ${Y(r[j - 1])} ${m} ${y} ${x} ${y}`; } else s += `M${x} ${y}h.1`; ab = true; }); return s; };
+  const pintar = () => {
+    const sel = act.find(o => o.n === E.car), r = P.get(sel.n), nuevo = (o) => o.s >= D.n && o.s > D.s0, orden = [...act.filter(o => o !== sel && !nuevo(o)), ...act.filter(o => o !== sel && nuevo(o)), sel];
+    lz.innerHTML = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="Puesto de cada local, mes a mes"><defs><clipPath id="ca-clip"><rect x="0" y="${H0 - 4}" width="${W}" height="${H - H0 + 4}"/></clipPath></defs>
+      ${D.claves.slice(D.n).map((k, j) => `<text class="g-eje" x="${X(j).toFixed(1)}" y="16" text-anchor="middle">${MESES_C[+k.slice(5) - 1]}</text>`).join('')}${Array.from({ length: top }, (_, k) => `<text class="g-eje" x="2" y="${Y(k + 1) + 4}">${k + 1}</text>`).join('')}
+      <g clip-path="url(#ca-clip)">${orden.map(o => { const d = camino(P.get(o.n)); return `<path class="ca-li${o === sel ? ' sel' : nuevo(o) ? ' nv' : ''}" d="${d}"/><path class="ca-t" data-n="${esc(o.n)}" d="${d}"><title>${esc(o.n)}</title></path>`; }).join('')}
+      ${r.map((p, j) => p && p <= top ? `<g class="mm-pin"><circle cx="${X(j).toFixed(1)}" cy="${Y(p)}" r="13"/><text x="${X(j).toFixed(1)}" y="${Y(p) + 4.500}" text-anchor="middle">${p}</text></g>` : '').join('')}</g></svg>`;
+    $('#ca-l', c).innerHTML = fin.map(o => { const q = P.get(o.n), m = q[u - 1] ? q[u - 1] - q[u] : null; return `<button type="button" data-n="${esc(o.n)}" class="${o === sel ? 'on' : ''}"><span>${esc(o.n)}</span><small class="${m > 0 ? 'mas' : m < 0 ? 'men' : ''}">${m == null ? 'nuevo' : m > 0 ? 'sube ' + m : m < 0 ? 'baja ' + -m : 'igual'}</small></button>`; }).join('');
+    const j0 = r.findIndex(x => x), mj = Math.min(...r.filter(x => x)), jm = r.indexOf(mj), mes = (j) => nomMes(D.claves[D.n + j], true).replace(' ', ' de ');
+    $('#ca-nom', c).textContent = sel.n;
+    $('#ca-fr', c).textContent = `${nuevo(sel) ? `Empezó a vender en ${mes(j0)} y entró en el puesto ${r[j0]}.` : `En ${mes(j0)} estaba en el puesto ${r[j0]}.`} Su mejor puesto fue el ${mj}, en ${mes(jm)}, con ${txtMed(D.val(sel, D.n + jm, met), met)}${met === 'tickets' ? ' tickets' : ''}.${r[u] ? ` Ahora está en el ${r[u]}.` : ''}`;
+    $('#ca-loc', c).value = sel.n;
+  };
+  const elegir = (n) => { if (n && n !== E.car) { E.car = n; pintar(); } };
+  c.onclick = (e) => { const b = e.target.closest('.ca-t, .ca-l button'); if (b && E.vista === 'car') elegir(b.dataset.n); };
+  $('#ca-loc', c).onchange = (e) => elegir(e.target.value);
+  alAncho(lz, (w) => { W = w; pintar(); });
 }
 const sumaLoc = (o) => o ? Object.values(o).reduce((s, x) => ({ venta: s.venta + x.venta, tickets: s.tickets + x.tickets }), { venta: 0, tickets: 0 }) : null;
 
@@ -1157,6 +1309,9 @@ function exportarMeses(r, locs) {
     filas.push([l || 'Total', 'Venta', ...r.meses.map(m => csvNum(src(m, 'actual')?.venta))]);
     filas.push([l || 'Total', 'Venta año anterior', ...r.meses.map(m => csvNum(src(m, 'anterior')?.venta))]);
     filas.push([l || 'Total', 'Tickets', ...r.meses.map(m => src(m, 'actual')?.tickets ?? '')]);
+    filas.push([l || 'Total', 'Tickets año anterior', ...r.meses.map(m => src(m, 'anterior')?.tickets ?? '')]);
+    filas.push([l || 'Total', 'Ticket promedio', ...r.meses.map(m => csvNum(ticketProm(src(m, 'actual'))))]);
+    filas.push([l || 'Total', 'Ticket promedio año anterior', ...r.meses.map(m => csvNum(ticketProm(src(m, 'anterior'))))]);
   }
   bajarCSV(filas, `ventas-${S.region.toLowerCase()}-por-mes.csv`);
 }
@@ -2041,7 +2196,7 @@ async function vistaGuia(el) {
       <h2 style="margin-bottom:10px">Qué muestra</h2>
       <p><b>Inicio.</b> El mes en curso, el último día, el año y los últimos 12 meses, cada uno contra el año anterior. Abajo, cada local (con subtotales de propios y franquicias), el día a día del mes y el mes a mes del año.</p>
       <p><b>Comparar períodos.</b> Elegís cualquier rango (una semana, un mes, una temporada) y se compara contra las mismas fechas del año anterior. Se baja a Excel con el detalle por día y local.</p>
-      <p><b>Mes a mes.</b> Los últimos 12 meses de cada local: venta, variación, tickets o ticket promedio.</p>
+      <p><b>Mes a mes.</b> Venta, tickets y ticket promedio de los últimos 24 meses. <b>Evolución</b> separa los locales de siempre de los que fueron abriendo y muestra todos los locales, mes por mes. <b>Carrera</b> es el ranking de locales de cada mes.</p>
       <p><b>Productos, Control de caja, Gastos e ingresos e Informes Z.</b> Salen de Shares (todas las regiones menos Estados Unidos): qué se vende, cómo se cobró, qué fue a caja fuerte y qué se gastó, local por local. Arriba se elige el período y si mirar propios, franquicias o todos.</p>
       <p><b>Clima.</b> Cuánto cambia la venta en los días de lluvia o de calor, contra un día habitual de cada local. Usa el clima medido en la estación más cercana. El pronóstico de los próximos días se muestra aparte.</p>
       <p><b>Región.</b> Arriba a la derecha elegís la región (según las sociedades que tengas en el portal). Cada región en su moneda: nunca se mezclan.</p>
