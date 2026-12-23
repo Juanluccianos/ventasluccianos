@@ -1572,7 +1572,9 @@ const COBROS = [
   { k: 'mercado_pago', n: 'Mercado Pago', f: 'con Mercado Pago', c: '#7dbbe4', o: '#5fa2d0', t: '#1c1b16' },
   { k: 'efectivo_online', n: 'Efectivo online', f: 'en efectivo por ventas online', c: '#7a5140', o: '#5f3c2d', t: '#ffffff' },
 ];
-const nomTarjeta = () => S.region === 'AR' ? 'Tarjeta y QR' : 'Tarjeta';
+// 2.1.2: en Argentina tarjeta, QR y Mercado Pago van juntos: el mismo pago puede quedar registrado de las dos formas y solo la suma es confiable.
+// Lo registrado como Mercado Pago queda como dato en la Tabla y en el Excel. Si Shares los separa bien, se quita COBROS_AR.
+const COBROS_AR = [{ ...COBROS[0], ks: ['tarjeta', 'mercado_pago'], n: 'Tarjeta, QR y Mercado Pago', f: 'con tarjeta, QR o Mercado Pago' }, COBROS[1], COBROS[2], COBROS[4]];
 let conoN = 0;
 // Un helado en un recuadro de W x H. partes: [{ p: 0..100, c, o, t }], de abajo hacia arriba. El alto total es siempre el mismo.
 function heladoSvg(partes, { W = 300, H = 430, detalle = true, sel = null, cls = '', etiqueta = '' } = {}) {
@@ -1602,43 +1604,43 @@ function heladoSvg(partes, { W = 300, H = 430, detalle = true, sel = null, cls =
 const pct1 = (v) => v.toLocaleString('es-AR', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + '%';
 async function vistaCobros(el) {
   if (!esShares()) return sinShares(el, 'Medios de cobro');
-  // 2.1.1: en Argentina los pagos con QR en la terminal entran como tarjeta (confirmado por Shares, 23/12)
-  Object.assign(COBROS[0], { n: nomTarjeta(), f: S.region === 'AR' ? 'con tarjeta o QR' : 'con tarjeta' });
+  const JUNTOS = S.region === 'AR', MEDIOS = JUNTOS ? COBROS_AR : COBROS;
   const r = await api('/api/cobros?region=' + S.region), N = r.meses.length;
   if (!S.cb || S.cb.region !== S.region) S.cb = { region: S.region, i: null, med: null, loc: null, tipo: '', modo: 'huella' };
-  const E = S.cb, IX = COBROS.map(x => r.medios.indexOf(x.k)), iG = r.medios.indexOf('gift_cards_luccianos'), iV = r.medios.length;
+  const E = S.cb, IX = MEDIOS.map(x => (x.ks || [x.k]).map(k => r.medios.indexOf(k))), iMP = r.medios.indexOf('mercado_pago'), val = (x, j) => IX[j].reduce((a, k) => a + (x[k] || 0), 0), iG = r.medios.indexOf('gift_cards_luccianos'), iV = r.medios.length;
   // Suma de un conjunto de locales en un mes: importe por medio, total cobrado (sin gift cards) y venta
-  const suma = (ls, i) => { const m = COBROS.map(() => 0); let g = 0, v = 0; for (const l of ls) { const x = l.m[i]; if (!x) continue; IX.forEach((k, j) => { m[j] += x[k] || 0; }); g += x[iG] || 0; v += x[iV] || 0; } const t = m.reduce((a, b) => a + b, 0); return { m, t, g, v, p: m.map(x => t ? x / t * 100 : 0) }; };
+  const suma = (ls, i) => { const m = MEDIOS.map(() => 0); let g = 0, v = 0, mp = 0; for (const l of ls) { const x = l.m[i]; if (!x) continue; IX.forEach((_, j) => { m[j] += val(x, j); }); mp += x[iMP] || 0; g += x[iG] || 0; v += x[iV] || 0; } const t = m.reduce((a, b) => a + b, 0); return { m, t, g, v, mp, p: m.map(x => t ? x / t * 100 : 0) }; };
   const deTipo = () => r.locales.filter(l => !E.tipo || l.grupo === E.tipo);
   const cab = `<div class="encabezado"><div><h1>Medios de cobro</h1><p>Con qué se paga en ${esc(reg().nombre)}, mes por mes y local por local · importes con IVA.</p></div><div class="acciones"><button class="btn" id="b-csv">${ICO.download}Bajar a Excel</button></div></div>`;
-  const conDatos = (i) => r.locales.some(l => l.m[i] && COBROS.some((_, j) => l.m[i][IX[j]] > 0));
+  const conDatos = (i) => r.locales.some(l => l.m[i] && MEDIOS.some((_, j) => val(l.m[i], j) > 0));
   const hay = r.meses.map((_, i) => conDatos(i)), ult = hay.lastIndexOf(true);
   if (ult < 0) { el.innerHTML = cab.replace(/<div class="acciones">.*?<\/div>/, '') + `<div class="panel"><div class="vacio"><span class="grande">Todavía no hay cobros de ${esc(reg().nombre)}</span>Los cierres de caja de esta región llegan sin el detalle de los medios de cobro.</div></div>`; return; }
   const parcial = r.ultimo_dia && r.meses[N - 1] === r.ultimo_dia.slice(0, 7) && r.ultimo_dia !== finDeMesF(r.meses[N - 1]);
   if (E.i == null || !hay[E.i]) E.i = ult === N - 1 && parcial && hay[N - 2] ? N - 2 : ult;
   const tipos = new Set(r.locales.map(l => l.grupo)).size > 1;
   // Solo los gustos que existen en la región (Europa informa efectivo y tarjeta)
-  const usados = COBROS.map((_, j) => r.locales.some(l => l.m.some(x => x && x[IX[j]] > 0)));
+  const usados = MEDIOS.map((_, j) => r.locales.some(l => l.m.some(x => x && val(x, j) > 0)));
   if (E.med != null && !usados[E.med]) E.med = null;
   el.innerHTML = `${cab}
-    <section class="panel cb-hero"><div class="cb-helado" id="cb-helado"></div><div class="cb-info"><p class="cb-mes" id="cb-mes"></p><h2 id="cb-frase"></h2><div class="cb-filas" id="cb-filas"></div><p class="cb-nota" id="cb-nota"></p>${S.region === 'AR' ? '<p class="cb-nota cb-aclara">Los pagos con QR pueden figurar en Mercado Pago o en Tarjeta y QR, según cómo se registran en la caja.</p>' : ''}</div></section>
-    <section class="panel cb-meses"><div class="cl-tit con"><div><h2 id="cb-tit"></h2><p>Tocá un mes para verlo arriba. Al elegir un medio de cobro se ve cómo cambió.</p></div>${tipos ? `<div class="seg seg-f" id="cb-tipo">${TIPOS_LOC.map(([k, t]) => `<button type="button" data-t="${k}">${t}</button>`).join('')}</div>` : ''}</div><div class="mm-des"><div class="cb-minis" id="cb-minis"></div></div></section>
+    <section class="panel cb-hero"><div class="cb-helado" id="cb-helado"></div><div class="cb-info"><p class="cb-mes" id="cb-mes"></p><h2 id="cb-frase"></h2><div class="cb-filas" id="cb-filas"></div><p class="cb-nota" id="cb-nota"></p>${JUNTOS ? '<p class="cb-nota cb-aclara">Tarjeta, QR y Mercado Pago van juntos: un mismo pago puede registrarse de las dos formas.</p>' : ''}</div></section>
+    <section class="panel cb-meses"><div class="cl-tit con"><div><h2 id="cb-tit"></h2><p id="cb-tp"></p></div>${tipos ? `<div class="seg seg-f" id="cb-tipo">${TIPOS_LOC.map(([k, t]) => `<button type="button" data-t="${k}">${t}</button>`).join('')}</div>` : ''}</div><div class="mm-des"><div class="cb-minis" id="cb-minis"></div></div></section>
     <section class="panel cb-loc"><div class="cl-tit con"><div><h2>La huella de cada local</h2><p id="cb-sub"></p></div><div class="seg seg-f" id="cb-modo"><button type="button" data-m="huella">Huella</button><button type="button" data-m="tabla">Tabla</button></div></div><div id="cb-cuerpo"></div></section>`;
   const nomI = (i) => nomMesMay(r.meses[i]);
-  const partes = (p) => COBROS.map((c, j) => ({ ...c, p: p[j] }));
+  const partes = (p) => MEDIOS.map((c, j) => ({ ...c, p: p[j] }));
   const arriba = () => {
     const i = E.i, T = suma(deTipo(), i), A = i >= 12 && hay[i - 12] ? suma(deTipo(), i - 12) : null, j = E.med;
-    $('#cb-helado', el).innerHTML = heladoSvg(partes(T.p), { sel: j, etiqueta: `Medios de cobro de ${nomI(i)}: ${COBROS.map((c, q) => usados[q] ? `${c.n} ${Math.round(T.p[q])}%` : '').filter(Boolean).join(', ')}` });
+    $('#cb-helado', el).innerHTML = heladoSvg(partes(T.p), { sel: j, etiqueta: `Medios de cobro de ${nomI(i)}: ${MEDIOS.map((c, q) => usados[q] ? `${c.n} ${Math.round(T.p[q])}%` : '').filter(Boolean).join(', ')}` });
     $('#cb-mes', el).textContent = `${nomI(i)}${parcial && i === N - 1 ? `, hasta el ${+r.ultimo_dia.slice(8)}` : ''}: ${dinero(T.t)}`;
     const orden = T.p.map((p, q) => [p, q]).sort((a, b) => b[0] - a[0]), my = orden[0][1], sg = my === 2 ? orden[1][1] : 2, un = SIMBOLO[reg().moneda] || reg().moneda;
-    $('#cb-frase', el).textContent = j == null ? `De cada ${un} 100, ${Math.round(T.p[my])} entraron ${COBROS[my].f} y ${Math.round(T.p[sg])} ${COBROS[sg].f}.` : `De cada ${un} 100, ${Math.round(T.p[j])} entraron ${COBROS[j].f}${!A ? '' : Math.abs(T.p[j] - A.p[j]) < 0.5 ? ', igual que un año antes' : `, contra ${Math.round(A.p[j])} un año antes`}.`;
-    $('#cb-filas', el).innerHTML = COBROS.map((c, q) => { if (!usados[q]) return ''; const d = A ? T.p[q] - A.p[q] : null, ig = d != null && Math.abs(d) < 0.3;
+    $('#cb-frase', el).textContent = j == null ? `De cada ${un} 100, ${Math.round(T.p[my])} entraron ${MEDIOS[my].f} y ${Math.round(T.p[sg])} ${MEDIOS[sg].f}.` : `De cada ${un} 100, ${Math.round(T.p[j])} entraron ${MEDIOS[j].f}${!A ? '' : Math.abs(T.p[j] - A.p[j]) < 0.5 ? ', igual que un año antes' : `, contra ${Math.round(A.p[j])} un año antes`}.`;
+    $('#cb-filas', el).innerHTML = MEDIOS.map((c, q) => { if (!usados[q]) return ''; const d = A ? T.p[q] - A.p[q] : null, ig = d != null && Math.abs(d) < 0.3;
       return `<button type="button" data-j="${q}" class="${j === q ? 'on' : ''}" aria-pressed="${j === q}"><i style="background:${c.c}"></i><span class="n">${c.n}</span><b>${T.p[q] >= 9.95 ? Math.round(T.p[q]) + '%' : pct1(T.p[q])}</b><span class="v">${dinero(T.m[q])}</span><small class="${d == null || ig ? '' : d > 0 ? 'mas' : 'men'}">${d == null ? 'Sin año anterior' : ig ? 'Sin cambios' : `${Math.abs(d).toLocaleString('es-AR', { maximumFractionDigits: 1, minimumFractionDigits: 1 })} puntos ${d > 0 ? 'más' : 'menos'}`}</small></button>`; }).join('');
     $('#cb-nota', el).textContent = T.g > 0 ? `Aparte, ${dinero(T.g)} en gift cards.` : '';
   };
   const minis = () => {
     const j = E.med, xs = deTipo(), P = r.meses.map((_, i) => hay[i] ? suma(xs, i) : null), pr = P.findIndex(Boolean);
-    $('#cb-tit', el).textContent = j == null ? 'Los últimos 24 meses' : `${COBROS[j].n}: del ${Math.round(P[pr].p[j])}% en ${nomMes(r.meses[pr], true).replace(' ', ' de ')} al ${Math.round(P[ult].p[j])}% en ${nomMes(r.meses[ult], true).replace(' ', ' de ')}`;
+    $('#cb-tit', el).textContent = j == null ? 'Los últimos 24 meses' : MEDIOS[j].n;
+    $('#cb-tp', el).textContent = j == null ? 'Tocá un mes para verlo arriba. Al elegir un medio de cobro se ve cómo cambió.' : `Del ${Math.round(P[pr].p[j])}% en ${nomMes(r.meses[pr], true).replace(' ', ' de ')} al ${Math.round(P[ult].p[j])}% en ${nomMes(r.meses[ult], true).replace(' ', ' de ')}. Tocá un mes para verlo arriba.`;
     $('#cb-minis', el).innerHTML = P.map((x, i) => `<button type="button" data-i="${i}" class="${i === E.i ? 'on' : ''}" ${x ? '' : 'disabled'} aria-pressed="${i === E.i}" aria-label="${esc(nomMes(r.meses[i], true))}">${heladoSvg(x ? partes(x.p) : [], { W: 44, H: 92, detalle: false, sel: j })}<b>${j == null || !x ? '&nbsp;' : Math.round(x.p[j]) + '%'}</b><span>${MESES_C[+r.meses[i].slice(5) - 1]}</span><span>${r.meses[i].slice(2, 4)}</span></button>`).join('');
     $$('#cb-tipo button', el).forEach(b => b.classList.toggle('on', b.dataset.t === E.tipo));
   };
@@ -1648,21 +1650,21 @@ async function vistaCobros(el) {
     const c = $('#cb-cuerpo', el), i = E.i, red = suma(deTipo(), i), ls = deTipo().map(l => ({ n: l.local, g: l.grupo, ...suma([l], i) })).filter(l => l.t > 0).sort((a, b) => b.t - a.t);
     $('#cb-sub', el).textContent = E.modo === 'tabla' ? `Lo que cobró cada local en ${nomI(i).toLowerCase()} y qué parte fue con cada medio.` : `${nomI(i)}. Cada punto es un local: más a la derecha, más cobra con ese medio. La raya punteada es el promedio de la red.`;
     if (E.modo === 'tabla') { pintarH = null;
-      const cs = COBROS.map((x, q) => [x, q]).filter(([, q]) => usados[q]);
-      c.innerHTML = `<div class="tabla-wrap tabla-mm"><table class="t-locales t-sh"><thead><tr><th class="fija">Local</th><th class="num">Total</th>${cs.map(([x]) => `<th class="num">${x.n}</th><th class="num">%</th>`).join('')}</tr></thead><tbody>${ls.map(l => `<tr class="click" data-local="${esc(l.n)}" data-ir="${esc(l.n)}"><td class="fija"><b>${esc(l.n)}</b></td><td class="num">${money(l.t)}</td>${cs.map(([, q]) => `<td class="num">${money(l.m[q])}</td><td class="num">${pct1(l.p[q])}</td>`).join('')}</tr>`).join('')}</tbody><tfoot><tr class="tot"><td class="fija">Total</td><td class="num">${money(red.t)}</td>${cs.map(([, q]) => `<td class="num">${money(red.m[q])}</td><td class="num">${pct1(red.p[q])}</td>`).join('')}</tr></tfoot></table></div>`;
+      const cs = MEDIOS.map((x, q) => [x, q]).filter(([, q]) => usados[q]);
+      c.innerHTML = `<div class="tabla-wrap tabla-mm"><table class="t-locales t-sh"><thead><tr><th class="fija">Local</th><th class="num">Total</th>${cs.map(([x]) => `<th class="num">${x.n}</th><th class="num">%</th>`).join('')}${JUNTOS ? '<th class="num">Registrado como Mercado Pago</th><th class="num">%</th>' : ''}</tr></thead><tbody>${ls.map(l => `<tr class="click" data-local="${esc(l.n)}" data-ir="${esc(l.n)}"><td class="fija"><b>${esc(l.n)}</b></td><td class="num">${money(l.t)}</td>${cs.map(([, q]) => `<td class="num">${money(l.m[q])}</td><td class="num">${pct1(l.p[q])}</td>`).join('')}${JUNTOS ? `<td class="num">${money(l.mp)}</td><td class="num">${pct1(l.mp / l.t * 100)}</td>` : ''}</tr>`).join('')}</tbody><tfoot><tr class="tot"><td class="fija">Total</td><td class="num">${money(red.t)}</td>${cs.map(([, q]) => `<td class="num">${money(red.m[q])}</td><td class="num">${pct1(red.p[q])}</td>`).join('')}${JUNTOS ? `<td class="num">${money(red.mp)}</td><td class="num">${pct1(red.mp / red.t * 100)}</td>` : ''}</tr></tfoot></table></div>`;
       prepararTablasLargas(c); filtrarLocales(); return; }
     if (!ls.some(l => l.n === E.loc)) E.loc = ls[0].n;
     c.innerHTML = `<div class="cb-sel"><div class="mo-ord"><label for="cb-local">Local</label>${comboHtml('cb-local', E.loc, 'Escribir un local')}</div><p id="cb-lf"></p></div>
       <div class="cb-hu"><div class="cb-dos"><figure>${heladoSvg(partes(red.p), { W: 170, H: 260, etiqueta: 'La red' })}<figcaption>La red</figcaption></figure><figure><div id="cb-lh"></div><figcaption id="cb-ln"></figcaption></figure></div><div class="cb-lz" id="cb-lz"></div></div>`;
-    const lz = $('#cb-lz', c), cs = COBROS.map((x, q) => ({ ...x, q })).filter(x => usados[x.q]); let pts = [], W = 0, X, alto, ch;
+    const lz = $('#cb-lz', c), cs = MEDIOS.map((x, q) => ({ ...x, q })).filter(x => usados[x.q]); let pts = [], W = 0, X, alto, ch;
     const local = () => { const l = ls.find(x => x.n === E.loc), d = cs.map(x => ({ x, d: l.p[x.q] - red.p[x.q] })).sort((a, b) => Math.abs(b.d) - Math.abs(a.d))[0];
       $('#cb-lf', c).textContent = Math.abs(d.d) < 2 ? 'Cobra casi igual que la red.' : `Cobra ${pct1(l.p[d.x.q])} ${d.x.f}, ${Math.abs(d.d).toLocaleString('es-AR', { maximumFractionDigits: 1, minimumFractionDigits: 1 })} puntos ${d.d > 0 ? 'más' : 'menos'} que la red.`;
       $('#cb-lh', c).innerHTML = heladoSvg(partes(l.p), { W: 170, H: 260, etiqueta: l.n }); $('#cb-ln', c).textContent = l.n; if (document.activeElement?.id !== 'cb-local') $('#cb-local', c).value = l.n;
       const m = pts.filter(p => p.n === l.n); $('.cb-marca', lz).innerHTML = `<path d="M${m.map(p => `${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join('L')}"/>${m.map(p => { const iz = p.x > W - 74; return `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="9" fill="${p.c}"/><rect x="${(p.x + (iz ? -66 : 13)).toFixed(1)}" y="${(p.y - 11).toFixed(1)}" width="53" height="22" rx="11"/><text x="${(p.x + (iz ? -39.5 : 39.5)).toFixed(1)}" y="${(p.y + 4.5).toFixed(1)}" text-anchor="middle">${pct1(p.p)}</text>`; }).join('')}`; };
-    const pintar = (w) => { W = w; ch = w < 620; const izq = ch ? 14 : 128, carril = ch ? 92 : 84, mxP = Math.max(...ls.flatMap(l => cs.map(x => l.p[x.q]))), tope = mxP > 80 ? 100 : mxP > 60 ? 80 : 60; alto = cs.length * carril + 26; X = (p) => izq + p / tope * (W - izq - 16);
+    const pintar = (w) => { W = w; ch = w < 620; const izq = ch ? 14 : JUNTOS ? 134 : 128, carril = ch ? 92 : 84, mxP = Math.max(...ls.flatMap(l => cs.map(x => l.p[x.q]))), tope = mxP > 80 ? 100 : mxP > 60 ? 80 : 60; alto = cs.length * carril + 26; X = (p) => izq + p / tope * (W - izq - 16);
       const mxT = Math.max(...ls.map(l => l.t)), md = carril / 2 - (ch ? 16 : 8); pts = [];
       const fondo = cs.map((x, k) => { const yc = k * carril + carril / 2 + (ch ? 8 : 0), us = []; for (const l of ls) { const r1 = (ch ? 2.5 : 3.5) + Math.sqrt(l.t / mxT) * (ch ? 3 : 4.5), px = X(l.p[x.q]); let y = 0; for (let a = 0; a < 50; a++) { y = (a % 2 ? 1 : -1) * Math.ceil(a / 2) * 3; if (Math.abs(y) > md) { y = ((us.length * 7) % (2 * md)) - md; break; } if (!us.some(u => (u.x - px) ** 2 + (u.y - y) ** 2 < (u.r + r1) ** 2 * 0.8)) break; } us.push({ x: px, y, r: r1 }); pts.push({ n: l.n, x: px, y: yc + y, r: r1, c: x.c, p: l.p[x.q] }); }
-        const xr = X(red.p[x.q]).toFixed(1); return `<text class="cb-car" x="${ch ? 0 : 0}" y="${ch ? k * carril + 14 : yc + 5}">${x.n}</text><path class="cb-red" d="M${xr} ${yc - md}V${yc + md}"/>`; }).join('');
+        const xr = X(red.p[x.q]).toFixed(1); return `${!ch && x.n.length > 18 ? `<text class="cb-car" y="${yc - 4}">Tarjeta, QR y</text><text class="cb-car" y="${yc + 14}">Mercado Pago</text>` : `<text class="cb-car" x="0" y="${ch ? k * carril + 14 : yc + 5}">${x.n}</text>`}<path class="cb-red" d="M${xr} ${yc - md}V${yc + md}"/>`; }).join('');
       const eje = Array.from({ length: tope / 20 + 1 }, (_, k) => k * 20).map(p => `<path class="g-grid" d="M${X(p).toFixed(1)} 4V${alto - 24}"/><text class="g-eje" x="${X(p).toFixed(1)}" y="${alto - 6}" text-anchor="middle">${p}%</text>`).join('');
       lz.innerHTML = `<svg width="${W}" height="${alto}" viewBox="0 0 ${W} ${alto}" role="img" aria-label="Porcentaje de cada medio de cobro en cada local">${eje}${fondo}${pts.map(p => `<circle class="cb-pt" cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="${p.r.toFixed(1)}" fill="${p.c}" data-n="${esc(p.n)}"><title>${esc(p.n)}</title></circle>`).join('')}<g class="cb-marca"></g></svg>`; local(); };
     const elegir = (n) => { if (n && n !== E.loc) { E.loc = n; local(); } };
@@ -1678,7 +1680,7 @@ async function vistaCobros(el) {
   const ti = $('#cb-tipo', el); if (ti) ti.onclick = (e) => { const b = e.target.closest('[data-t]'); if (b && b.dataset.t !== E.tipo) { E.tipo = b.dataset.t; arriba(); minis(); abajo(); } };
   $('#cb-modo', el).onclick = (e) => { const b = e.target.closest('[data-m]'); if (b && b.dataset.m !== E.modo) { E.modo = b.dataset.m; abajo(); } };
   $('#b-csv', el).onclick = () => {
-    const cs = COBROS.map((x, q) => [x, q]).filter(([, q]) => usados[q]), t = (x) => [csvNum(x.t), ...cs.map(([, q]) => csvNum(x.m[q])), ...cs.map(([, q]) => csvNum(x.p[q])), csvNum(x.g)], enc = ['Total', ...cs.map(([x]) => x.n), ...cs.map(([x]) => x.n + ' (%)'), 'Gift cards'], xs = deTipo();
+    const cs = MEDIOS.map((x, q) => [x, q]).filter(([, q]) => usados[q]), t = (x) => [csvNum(x.t), ...cs.map(([, q]) => csvNum(x.m[q])), ...cs.map(([, q]) => csvNum(x.p[q])), csvNum(x.g), ...(JUNTOS ? [csvNum(x.mp), csvNum(x.t ? x.mp / x.t * 100 : 0)] : [])], enc = ['Total', ...cs.map(([x]) => x.n), ...cs.map(([x]) => x.n + ' (%)'), 'Gift cards', ...(JUNTOS ? ['Registrado como Mercado Pago', 'Registrado como Mercado Pago (%)'] : [])], xs = deTipo();
     bajarCSV([[`Medios de cobro ${reg().nombre} (${reg().moneda})`], [], ['Por mes'], ['Mes', ...enc], ...r.meses.map((k, i) => hay[i] ? [nomMes(k, true), ...t(suma(xs, i))] : null).filter(Boolean), [], [`Por local, ${nomMes(r.meses[E.i], true)}`], ['Local', ...enc], ...xs.map(l => [l.local, suma([l], E.i)]).filter(x => x[1].t > 0).sort((a, b) => b[1].t - a[1].t).map(([n, x]) => [n, ...t(x)])], `cobros-${S.region.toLowerCase()}.csv`);
   };
 }
@@ -1935,14 +1937,13 @@ function htmlAnalisis(r) {
     tip: (i) => `<b>Primeros ${i + 1} locales</b><div>${pctA(cum[i])} de la venta</div><div><small>${esc(P[i].l)}: ${money(P[i].x.v)}</small></div>` }) : '<div class="vacio">Sin datos suficientes.</div>';
 
   // 9) Cómo se cobra
-  const c9 = ult12.map(m => { const v = MG(m, 'v') || 0, tj = MG(m, 'tj'), ef = MG(m, 'ef'), mp = MG(m, 'mp'), on = MG(m, 'on'); return v > 0 ? [tj / v, ef / v, mp / v, on / v, Math.max(0, 1 - (tj + ef + mp + on) / v)] : [null, null, null, null, null]; });
-  const NOM9 = [nomTarjeta(), 'Efectivo', 'Mercado Pago', 'Online', 'Otros'];
-  const mpCero = S.region === 'AR' && ult12.every(m => !(MG(m, 'mp') > 0)) && ult12.some(m => MG(m, 'v') > 0);
+  const JUN9 = S.region === 'AR', CL9 = JUN9 ? ['s1', 's2', 's4', 'sg'] : ['s1', 's2', 's3', 's4', 'sg'];   // Argentina: tarjeta, QR y Mercado Pago juntos (ver COBROS_AR)
+  const c9 = ult12.map(m => { const v = MG(m, 'v') || 0, tj = MG(m, 'tj'), ef = MG(m, 'ef'), mp = MG(m, 'mp'), on = MG(m, 'on'); const x = v > 0 ? [tj / v, ef / v, mp / v, on / v, Math.max(0, 1 - (tj + ef + mp + on) / v)] : [null, null, null, null, null]; return !JUN9 ? x : [v > 0 ? x[0] + x[2] : null, x[1], x[3], x[4]]; });
+  const NOM9 = JUN9 ? ['Tarjeta, QR y Mercado Pago', 'Efectivo', 'Online', 'Otros'] : ['Tarjeta', 'Efectivo', 'Mercado Pago', 'Online', 'Otros'];
   const g9 = grafAn({ tipo: 'apiladas', alto: 230, min: 0, max: 1, etqs: ult12.map(etqMes), fmtY: (v) => Math.round(v * 100) + '%',
-    ley: NOM9.map((t, i) => [['s1', 's2', 's3', 's4', 'sg'][i], t]), series: NOM9.map((t, i) => ({ c: ['s1', 's2', 's3', 's4', 'sg'][i], datos: c9.map(x => x[i]) })),
+    ley: NOM9.map((t, i) => [CL9[i], t]), series: NOM9.map((t, i) => ({ c: CL9[i], datos: c9.map(x => x[i]) })),
     aria: 'Participación de cada medio de cobro, mes a mes.',
-    tip: (i) => c9[i][0] == null ? '' : `<b>${esc(nomMes(ult12[i], true))}</b>${NOM9.map((t, j) => `<div><i class="lz ${['s1', 's2', 's3', 's4', 'sg'][j]}"></i>${t}: ${pctA(c9[i][j])}</div>`).join('')}` })
-    + (mpCero ? '<p class="nota-tabla">Mercado Pago figura en 0 porque no se registra por separado en los cierres de caja: esos cobros pueden estar incluidos en Tarjeta y QR.</p>' : '');
+    tip: (i) => c9[i][0] == null ? '' : `<b>${esc(nomMes(ult12[i], true))}</b>${NOM9.map((t, j) => `<div><i class="lz ${CL9[j]}"></i>${t}: ${pctA(c9[i][j])}</div>`).join('')}` });
 
   const card = (n, t, sub, body, ancho) => `<section class="panel an-card${ancho ? ' an-ancho' : ''}"><div class="panel-titulo"><h2>${t}</h2></div><div class="panel-pad"><p class="an-sub">${sub}</p>${body}</div></section>`;
 
