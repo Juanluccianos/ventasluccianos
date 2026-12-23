@@ -1572,6 +1572,7 @@ const COBROS = [
   { k: 'mercado_pago', n: 'Mercado Pago', f: 'con Mercado Pago', c: '#7dbbe4', o: '#5fa2d0', t: '#1c1b16' },
   { k: 'efectivo_online', n: 'Efectivo online', f: 'en efectivo por ventas online', c: '#7a5140', o: '#5f3c2d', t: '#ffffff' },
 ];
+const nomTarjeta = () => S.region === 'AR' ? 'Tarjeta y QR' : 'Tarjeta';
 let conoN = 0;
 // Un helado en un recuadro de W x H. partes: [{ p: 0..100, c, o, t }], de abajo hacia arriba. El alto total es siempre el mismo.
 function heladoSvg(partes, { W = 300, H = 430, detalle = true, sel = null, cls = '', etiqueta = '' } = {}) {
@@ -1601,6 +1602,8 @@ function heladoSvg(partes, { W = 300, H = 430, detalle = true, sel = null, cls =
 const pct1 = (v) => v.toLocaleString('es-AR', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + '%';
 async function vistaCobros(el) {
   if (!esShares()) return sinShares(el, 'Medios de cobro');
+  // 2.1.1: en Argentina los pagos con QR en la terminal entran como tarjeta (confirmado por Shares, 23/12)
+  Object.assign(COBROS[0], { n: nomTarjeta(), f: S.region === 'AR' ? 'con tarjeta o QR' : 'con tarjeta' });
   const r = await api('/api/cobros?region=' + S.region), N = r.meses.length;
   if (!S.cb || S.cb.region !== S.region) S.cb = { region: S.region, i: null, med: null, loc: null, tipo: '', modo: 'huella' };
   const E = S.cb, IX = COBROS.map(x => r.medios.indexOf(x.k)), iG = r.medios.indexOf('gift_cards_luccianos'), iV = r.medios.length;
@@ -1618,7 +1621,7 @@ async function vistaCobros(el) {
   const usados = COBROS.map((_, j) => r.locales.some(l => l.m.some(x => x && x[IX[j]] > 0)));
   if (E.med != null && !usados[E.med]) E.med = null;
   el.innerHTML = `${cab}
-    <section class="panel cb-hero"><div class="cb-helado" id="cb-helado"></div><div class="cb-info"><p class="cb-mes" id="cb-mes"></p><h2 id="cb-frase"></h2><div class="cb-filas" id="cb-filas"></div><p class="cb-nota" id="cb-nota"></p></div></section>
+    <section class="panel cb-hero"><div class="cb-helado" id="cb-helado"></div><div class="cb-info"><p class="cb-mes" id="cb-mes"></p><h2 id="cb-frase"></h2><div class="cb-filas" id="cb-filas"></div><p class="cb-nota" id="cb-nota"></p>${S.region === 'AR' ? '<p class="cb-nota cb-aclara">Los pagos con QR pueden figurar en Mercado Pago o en Tarjeta y QR, según cómo se registran en la caja.</p>' : ''}</div></section>
     <section class="panel cb-meses"><div class="cl-tit con"><div><h2 id="cb-tit"></h2><p>Tocá un mes para verlo arriba. Al elegir un medio de cobro se ve cómo cambió.</p></div>${tipos ? `<div class="seg seg-f" id="cb-tipo">${TIPOS_LOC.map(([k, t]) => `<button type="button" data-t="${k}">${t}</button>`).join('')}</div>` : ''}</div><div class="mm-des"><div class="cb-minis" id="cb-minis"></div></div></section>
     <section class="panel cb-loc"><div class="cl-tit con"><div><h2>La huella de cada local</h2><p id="cb-sub"></p></div><div class="seg seg-f" id="cb-modo"><button type="button" data-m="huella">Huella</button><button type="button" data-m="tabla">Tabla</button></div></div><div id="cb-cuerpo"></div></section>`;
   const nomI = (i) => nomMesMay(r.meses[i]);
@@ -1933,13 +1936,13 @@ function htmlAnalisis(r) {
 
   // 9) Cómo se cobra
   const c9 = ult12.map(m => { const v = MG(m, 'v') || 0, tj = MG(m, 'tj'), ef = MG(m, 'ef'), mp = MG(m, 'mp'), on = MG(m, 'on'); return v > 0 ? [tj / v, ef / v, mp / v, on / v, Math.max(0, 1 - (tj + ef + mp + on) / v)] : [null, null, null, null, null]; });
-  const NOM9 = ['Tarjeta', 'Efectivo', 'Mercado Pago', 'Online', 'Otros'];
-  const mpCero = ult12.every(m => !(MG(m, 'mp') > 0)) && ult12.some(m => MG(m, 'v') > 0);
+  const NOM9 = [nomTarjeta(), 'Efectivo', 'Mercado Pago', 'Online', 'Otros'];
+  const mpCero = S.region === 'AR' && ult12.every(m => !(MG(m, 'mp') > 0)) && ult12.some(m => MG(m, 'v') > 0);
   const g9 = grafAn({ tipo: 'apiladas', alto: 230, min: 0, max: 1, etqs: ult12.map(etqMes), fmtY: (v) => Math.round(v * 100) + '%',
     ley: NOM9.map((t, i) => [['s1', 's2', 's3', 's4', 'sg'][i], t]), series: NOM9.map((t, i) => ({ c: ['s1', 's2', 's3', 's4', 'sg'][i], datos: c9.map(x => x[i]) })),
     aria: 'Participación de cada medio de cobro, mes a mes.',
     tip: (i) => c9[i][0] == null ? '' : `<b>${esc(nomMes(ult12[i], true))}</b>${NOM9.map((t, j) => `<div><i class="lz ${['s1', 's2', 's3', 's4', 'sg'][j]}"></i>${t}: ${pctA(c9[i][j])}</div>`).join('')}` })
-    + (mpCero ? '<p class="nota-tabla">Mercado Pago figura en 0 porque Shares todavía no lo informa (consulta hecha a Shares).</p>' : '');
+    + (mpCero ? '<p class="nota-tabla">Mercado Pago figura en 0 porque no se registra por separado en los cierres de caja: esos cobros pueden estar incluidos en Tarjeta y QR.</p>' : '');
 
   const card = (n, t, sub, body, ancho) => `<section class="panel an-card${ancho ? ' an-ancho' : ''}"><div class="panel-titulo"><h2>${t}</h2></div><div class="panel-pad"><p class="an-sub">${sub}</p>${body}</div></section>`;
 
