@@ -90,6 +90,7 @@ function redibujoSuave(dibujar) {
 const RAPIDAS = /^\/api\/(?!detalle)/;   // el detalle para Excel se pide siempre
 const RAPIDA_FRESCA_MS = 15000, GUARDADO_VERSION = 'v2';   // subir la versión si cambia la forma de lo que manda la API
 const GUARDADO = new Map();      // ruta -> { at, m (marca), txt }
+const ANTERIORES = new Set();   // rutas que el servicio contestó con lo anterior mientras calcula lo nuevo
 const EN_CURSO = new Map();      // ruta -> pedido en viaje (no se pide dos veces lo mismo)
 let USADAS = new Set();          // rutas con las que está dibujada la pantalla actual
 let rapidaRedibujo = null, pedidosAlaVista = 0, dbGuardado = null;
@@ -135,7 +136,7 @@ async function limpiarGuardado(todo = false) {
     q.onsuccess = () => { const c = q.result; if (!c) return; if (c.value.at < viejo || !String(c.key).startsWith(GUARDADO_VERSION + '|')) c.delete(); c.continue(); };
   } catch (e) { /* se ignora */ }
 }
-const marcaDe = (path) => { const m = S.marcas?.[regionDe(path)]; return m ? m + (path.startsWith('/api/clima') ? '|' + new Date().toISOString().slice(0, 13) : '') : null; };
+const marcaDe = (path) => { const m = S.marcas?.[regionDe(path)]; return m ? m + (path.startsWith('/api/clima-datos') ? '|' + new Date().toISOString().slice(0, 13) : '') : null; };
 function alDia(path, x) {
   const m = marcaDe(path);
   if (m && Date.now() - S.marcasAt < 3 * 60e3) return x.at > 0 && x.m === m;
@@ -146,13 +147,22 @@ function traer(path) {
   if (EN_CURSO.has(path)) return EN_CURSO.get(path);
   const m = marcaDe(path);
   const p = apiRed(path).then(d => {
-    const txt = JSON.stringify(d), antes = GUARDADO.get(path), x = { at: Date.now(), m, txt };
+    const vieja = ANTERIORES.delete(path), txt = JSON.stringify(d), antes = GUARDADO.get(path), x = { at: Date.now(), m: vieja ? null : m, txt };
+    if (vieja) setTimeout(() => traer(path).catch(() => null), 6000);
     GUARDADO.set(path, x); anotarUltimo(path, txt); escribirGuardado(path, x);
     if (antes && antes.txt !== txt && USADAS.has(path)) { clearTimeout(rapidaRedibujo); rapidaRedibujo = setTimeout(() => redibujoSuave(() => router()), 150); }
     return txt;
   }).finally(() => EN_CURSO.delete(path));
   EN_CURSO.set(path, p);
   return p;
+}
+// La misma consulta con las fechas corridas hasta 3 días (la de ayer): sirve para dibujar en el acto mientras llega la de hoy
+function parecida(path) {
+  const m = path.match(/^(.*[?&]desde=)(\d{4}-\d\d-\d\d)&hasta=(\d{4}-\d\d-\d\d)(.*)$/); if (!m || !/^\/api\/(analisis|productos|periodo)\?/.test(path)) return null;
+  const dif = (a, b) => (Date.parse(b) - Date.parse(a)) / 864e5; let mejor = null;
+  for (const [k, x] of GUARDADO) { if (!k.startsWith(m[1]) || x.at === 0) continue; const q = k.match(/desde=(\d{4}-\d\d-\d\d)&hasta=(\d{4}-\d\d-\d\d)(.*)$/); if (!q || q[3] !== m[4]) continue;
+    const a = dif(q[1], m[2]), b = dif(q[2], m[3]), hoy = m[3] === S.ultimo[regionDe(path)]; if (hoy && a >= 0 && a <= 3 && b > 0 && b <= 3 && (a === 0 || a === b) && (!mejor || b < mejor.b)) mejor = { b, txt: x.txt }; }
+  return mejor && mejor.txt;
 }
 const marcarViejas = () => GUARDADO.forEach(x => { x.at = 0; });
 async function api(path, opts = {}) {
@@ -162,6 +172,8 @@ async function api(path, opts = {}) {
   if (!opts.aparte) USADAS.add(path);
   const c = GUARDADO.get(path);
   if (c) { if (!alDia(path, c)) traer(path).catch(() => { /* sin conexión: queda lo guardado */ }); return JSON.parse(c.txt); }   // copia nueva: las pantallas le agregan cosas
+  const cerca = parecida(path);
+  if (cerca) { GUARDADO.set(path, { at: 0, m: null, txt: cerca }); traer(path).catch(() => GUARDADO.delete(path)); return JSON.parse(cerca); }
   pedidosAlaVista++;
   try { return JSON.parse(await traer(path)); } finally { pedidosAlaVista--; }
 }
@@ -198,6 +210,7 @@ async function apiRed(path, { method = 'GET', body } = {}) {
     salir();
     throw new Error('La sesión se cerró. Volvé a entrar desde el portal.');
   }
+  if (res.headers.get('X-Anterior')) ANTERIORES.add(path);
   const data = await res.text().then(t => JSON.parse(t.replace(/([a-záéíóúñü.] )Ii(?=")/g, '$1II'))).catch(() => ({}));
   if (!res.ok) throw new Error(data.error || 'HTTP ' + res.status);
   return data;
@@ -659,18 +672,17 @@ document.addEventListener('keydown', (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { const b = $('#buscar-global'); if (b) { e.preventDefault(); b.focus(); b.select(); } }
 });
 
-// Precarga de fondo: primero la región que se está mirando, después las demás. Va de a un pedido y le cede el paso a lo que toca la persona.
+// Precarga de fondo: primero la región que se está mirando, después las demás. Va de a dos pedidos y le cede el paso a lo que toca la persona.
 let precargando = false, precargaOtra = false;
 function rutasDe(region) {
   const u = S.ultimo[region], R = S.regiones.find(x => x.id === region), out = []; if (!u || !R) return out;
-  const q = (ruta, [d, h], mas = '') => `/api/${ruta}?region=${region}&desde=${d}&hasta=${h}${mas}`;
+  const q = (ruta, [d, h]) => `/api/${ruta}?region=${region}&desde=${d}&hasta=${h}${ruta === 'analisis' ? '&detalle=1' : ''}`;
   const pre = ['7', 'mesant', 'mes', 'ayer', 'sem', 'semant'];
-  out.push([urlMeses(region), 10]);
+  out.push([urlClimaDatos(region), 10], [urlMeses(region), 10]);
   if (R.shares) { ['productos', 'analisis'].forEach(v => out.push([q(v, presetRango('7', u)), 10])); out.push(['/api/cobros?region=' + region, 10]); }
-  out.push([q('periodo', presetRango('mesant', u)), 10], [urlClima(region, '12'), 10]);
+  out.push([q('periodo', presetRango('mesant', u)), 10]);
   for (const p of [...pre, 'anio']) out.push([q('periodo', presetRango(p, u)), 60]);
   if (R.shares) for (const p of pre.slice(1)) ['productos', 'analisis'].forEach(v => out.push([q(v, presetRango(p, u)), 60]));
-  for (const t of ['', '&tipo=Propios', '&tipo=Franquicias']) for (const p of ['12', '3', '6', 'todo']) if (t || p !== '12') out.push([urlClima(region, p) + t, 60]);
   const t = GUARDADO.get('/api/tablero?region=' + region);
   if (t) try { for (const l of JSON.parse(t.txt).locales || []) out.push([`/api/local?region=${region}&local=${encodeURIComponent(l.local)}`, 60]); } catch (e) { /* se ignora */ }
   return out;
@@ -687,13 +699,16 @@ async function precargarTodo() {
       let i = 0;
       const uno = async () => { while (i < lista.length) { const [p, min] = lista[i++]; if (!S.token || document.hidden) return; if (!hace(p, min)) continue;
         while (pedidosAlaVista > 0) await new Promise(r => setTimeout(r, 120));
-        await traer(p).then(() => new Promise(r => setTimeout(r, 60)), () => new Promise(r => setTimeout(r, 5000))); } };   // de a uno, y si algo falla espera
-      await uno();
+        await traer(p).then(() => new Promise(r => setTimeout(r, 60)), () => new Promise(r => setTimeout(r, 5000))); } };   // si algo falla espera
+      await Promise.all([uno(), uno()]);
     };
     await cola(orden.map(x => ['/api/tablero?region=' + x, 2]));
     if (esAdmin()) await cola([['/api/salud', 2], ['/api/shares/estado', 2]]);
     for (const x of orden) await cola(rutasDe(x).filter(r => r[1] === 10));   // primero lo que se abre siempre, en todas las regiones
     for (const x of orden) await cola(rutasDe(x));
+    // La cuenta del clima de cada período queda hecha en los ratos libres: al tocarlo ya está
+    const libre = () => new Promise(r => (window.requestIdleCallback || ((f) => setTimeout(f, 60)))(r)), cd = GUARDADO.get(urlClimaDatos(S.region)), rg = S.region;
+    if (cd) try { const datos = JSON.parse(cd.txt); if (datos.lista) for (const [p, tipo] of [['12', ''], ['6', ''], ['3', ''], ['todo', ''], ['12', 'Propios'], ['12', 'Franquicias']]) { await libre(); if (S.region !== rg || document.hidden) break; const [desde, hasta] = rangoClima(p); climaDe(rg, datos, { desde, hasta, tipo }); } } catch (e) { console.warn('clima', e.message); }
   } finally { precargando = false; }
   if (precargaOtra) { precargaOtra = false; setTimeout(precargarTodo, 1000); }
 }
@@ -1198,14 +1213,14 @@ function verMosaico(c, D, E) {
   const act = D.ls.filter(o => o.v.slice(D.n).some(x => x > 0));
   c.innerHTML = `<div class="cl-tit con"><div><h2>Todos los locales de un vistazo</h2><p id="mo-sub"></p></div><div class="seg seg-f" id="mo-col">${[['var', 'Contra el año anterior'], ['mejor', 'Contra su mejor mes'], ['num', 'Números']].map(([k, t]) => `<button type="button" data-k="${k}">${t}</button>`).join('')}</div></div>
     <div class="mo-filtros">${act.length > 12 ? `<label class="tl-buscar">${ICO.search}<input type="search" id="mo-q" placeholder="Buscar local" aria-label="Buscar local" value="${esc(E.q)}"></label>` : ''}${hayTipos ? `<div class="seg seg-f" id="mo-tipo">${TIPOS_LOC.map(([k, t]) => `<button type="button" data-t="${k}">${t}</button>`).join('')}</div>` : ''}
-      <label class="mo-ord"><span>Ordenar por</span><select id="mo-orden"><option value="venta">${{ venta: 'Mayor venta', tickets: 'Más tickets', ticket: 'Mayor ticket promedio' }[met]}</option><option value="sube">Los que más crecen</option><option value="baja">Los que más caen</option><option value="nombre">Nombre</option></select></label></div>
+      <div class="seg seg-f" id="mo-orden" role="group" aria-label="Orden">${[['venta', { venta: 'Mayor venta', tickets: 'Más tickets', ticket: 'Mayor promedio' }[met]], ['sube', 'Más crecen'], ['baja', 'Más caen'], ['nombre', 'A a Z']].map(([k, t]) => `<button type="button" data-o="${k}">${t}</button>`).join('')}</div></div>
     <div class="mo-det" id="mo-det"></div><div class="mo-g" id="mo-g"></div><div class="mo-ley" id="mo-ley"></div>`;
   let cols = 0;
   const lista = () => { const q = sinTilde(E.q), xs = act.filter(o => (!E.tipo || o.g === E.tipo) && (!q || sinTilde(o.n).includes(q))), k = { venta: o => -(val(o, ref) || 0), sube: o => { const w = D.vari(o, u, met); return w == null ? 1e9 : -w; }, baja: o => { const w = D.vari(o, u, met); return w == null ? 1e9 : w; } }[E.orden];
     return k ? xs.map(o => [k(o), o]).sort((a, b) => a[0] - b[0]).map(x => x[1]) : xs.sort((a, b) => a.n.localeCompare(b.n, 'es')); };
   const cabeza = `<div class="mo-f mo-h"><span></span>${D.claves.slice(D.n).map(k => `<span>${MESES_C[+k.slice(5) - 1]}</span>`).join('')}</div>`;
   const pintar = () => {
-    $$('#mo-col button', c).forEach(b => b.classList.toggle('on', b.dataset.k === E.color)); $$('#mo-tipo button', c).forEach(b => b.classList.toggle('on', b.dataset.t === E.tipo)); $('#mo-orden', c).value = E.orden;
+    $$('#mo-col button', c).forEach(b => b.classList.toggle('on', b.dataset.k === E.color)); $$('#mo-tipo button', c).forEach(b => b.classList.toggle('on', b.dataset.t === E.tipo)); $$('#mo-orden button', c).forEach(b => b.classList.toggle('on', b.dataset.o === E.orden));
     $('#mo-sub', c).textContent = { var: 'Porcentaje de cada mes contra el mismo mes del año anterior.', mejor: 'Cada mes como porcentaje del mejor mes de ese local.', num: `${{ venta: 'Venta en ' + nomMoneda(), tickets: 'Tickets', ticket: 'Ticket promedio en ' + nomMoneda() }[met]}${uni ? `, en ${uni}` : ''}. El color es la variación contra el año anterior.` }[E.color] + (D.parcial ? ` ${nomMesMay(D.claves[u]).split(' ')[0]} va hasta el ${D.dias}${E.color === 'num' ? '' : E.color === 'var' ? ' y se compara con los mismos días' : met === 'ticket' ? '' : ' y se proyecta a mes completo'}.` : '');
     const xs = lista(), alto = Math.ceil(xs.length / cols);
     const fila = (o) => { const mej = Math.max(...D.claves.slice(D.n).map((_, j) => ritmo(o, D.n + j) || 0));
@@ -1230,7 +1245,7 @@ function verMosaico(c, D, E) {
   g.onfocusin = (e) => { const b = e.target.closest('button[data-i]'); if (b) tomar(b); };
   $('#mo-col', c).onclick = (e) => { const b = e.target.closest('[data-k]'); if (b) { E.color = b.dataset.k; pintar(); } };
   const ti = $('#mo-tipo', c); if (ti) ti.onclick = (e) => { const b = e.target.closest('[data-t]'); if (b) { E.tipo = b.dataset.t; pintar(); } };
-  $('#mo-orden', c).onchange = (e) => { E.orden = e.target.value; pintar(); };
+  $('#mo-orden', c).onclick = (e) => { const b = e.target.closest('[data-o]'); if (b) { E.orden = b.dataset.o; pintar(); } };
   const qi = $('#mo-q', c); if (qi) qi.oninput = () => { E.q = qi.value.trim(); pintar(); };
   alAncho(g, (w) => { const k = w >= 860 ? 2 : 1; g.classList.toggle('angosto', k === 2 && w < 1040); if (k !== cols) { cols = k; pintar(); } });
   detalle();
@@ -1244,7 +1259,7 @@ function verCarrera(c, D, E) {
   if (!act.some(o => o.n === E.car)) E.car = [...fin].sort((a, b) => (P.get(b.n)[ini(b)] - P.get(b.n)[u]) - (P.get(a.n)[ini(a)] - P.get(a.n)[u]))[0]?.n || act[0].n;
   const que = { venta: 'vende más', tickets: 'hace más tickets', ticket: 'tiene el ticket promedio más alto' }[met], nuevos = act.some(o => o.s >= D.n && o.s > D.s0);
   c.innerHTML = `<section class="panel mm-car"><div class="cl-tit con"><div><h2>Quién ${que} cada mes</h2><p>Los primeros ${top} puestos entre ${num(act.length)} locales. Tocá una línea o un nombre para seguirlo.${nuevos ? ` En naranja, los que empezaron a vender desde ${nomMes(D.claves[D.n], true).replace(' ', ' de ')}.` : ''}</p></div>
-      <label class="mo-ord"><span>Seguir a un local</span><select id="ca-loc">${[...act].sort((a, b) => a.n.localeCompare(b.n, 'es')).map(o => `<option value="${esc(o.n)}">${esc(o.n)}</option>`).join('')}</select></label></div>
+      <div class="mo-ord"><label for="ca-loc">Seguir a un local</label>${comboHtml('ca-loc', E.car, 'Escribir un local')}</div></div>
     <div class="ca-txt"><h3 id="ca-nom"></h3><p id="ca-fr"></p></div><div class="mm-des"><div class="ca-g"><div id="ca-lz"></div><div class="ca-l" id="ca-l"></div></div></div></section>`;
   const lz = $('#ca-lz', c), F = 38, H0 = 30, H = H0 + top * F + 6; let W = 0;
   const X = (j) => 44 + j * (W - 66) / Math.max(1, D.n - 1), Y = (p) => H0 + (Math.min(p, top + 2) - 0.5) * F;
@@ -1259,11 +1274,11 @@ function verCarrera(c, D, E) {
     const j0 = r.findIndex(x => x), mj = Math.min(...r.filter(x => x)), jm = r.indexOf(mj), mes = (j) => nomMes(D.claves[D.n + j], true).replace(' ', ' de ');
     $('#ca-nom', c).textContent = sel.n;
     $('#ca-fr', c).textContent = `${nuevo(sel) ? `Empezó a vender en ${mes(j0)} y entró en el puesto ${r[j0]}.` : `En ${mes(j0)} estaba en el puesto ${r[j0]}.`} Su mejor puesto fue el ${mj}, en ${mes(jm)}, con ${txtMed(D.val(sel, D.n + jm, met), met)}${met === 'tickets' ? ' tickets' : ''}.${r[u] ? ` Ahora está en el ${r[u]}.` : ''}`;
-    $('#ca-loc', c).value = sel.n;
+    if (document.activeElement?.id !== 'ca-loc') $('#ca-loc', c).value = sel.n;
   };
   const elegir = (n) => { if (n && n !== E.car) { E.car = n; pintar(); } };
   c.onclick = (e) => { const b = e.target.closest('.ca-t, .ca-l button'); if (b && E.vista === 'car') elegir(b.dataset.n); };
-  $('#ca-loc', c).onchange = (e) => elegir(e.target.value);
+  conectarCombo($('#ca-loc', c), $('#ca-loc-l', c), { valor: () => E.car, opciones: () => act.map(o => ({ local: o.n, grupo: o.g })).sort((a, b) => a.local.localeCompare(b.local, 'es')), elegir });
   alAncho(lz, (w) => { W = w; pintar(); });
 }
 const sumaLoc = (o) => o ? Object.values(o).reduce((s, x) => ({ venta: s.venta + x.venta, tickets: s.tickets + x.tickets }), { venta: 0, tickets: 0 }) : null;
@@ -1317,22 +1332,29 @@ function exportarMeses(r, locs) {
 //  CONFIGURACIÓN → Salud (solo admin)
 // ---------------------------------------------------------------------------
 async function vistaConfig(el) {
-  el.innerHTML = `<div class="encabezado"><div><h1>Configuración</h1><p>Que lleguen las ventas de cada región: Estados Unidos, del robot de TouchBistro; el resto, de Shares (Europa también recibe el robot de los mails como respaldo).</p></div></div>
+  el.innerHTML = `<div class="encabezado"><div><h1>Configuración</h1><p>Estado de la carga de ventas de cada región.</p></div></div>
     <div class="panel"><div class="tabs"><button class="activo">Salud</button></div><div class="panel-pad" id="salud"><div class="vacio"><span class="cargando"></span></div></div></div>`;
   const [s, sh] = await Promise.all([api('/api/salud'), saludShares().catch(e => ({ titulo: 'Shares', filas: [{ ok: false, txtNo: 'Error', t: 'No se pudo leer el estado', det: cfgEsc(e.message) }] }))]);
   const hoyF = hoy();
   const dias = (a, b) => Math.round((new Date(b + 'T12:00:00Z') - new Date(a + 'T12:00:00Z')) / 864e5);
-  $('#salud').innerHTML = saludHtml([sh]) + (S.ro ? '' : `<div class="acciones" style="margin:-4px 0 18px"><button class="btn" id="b-sh-act">${ICO.refresh}Actualizar ahora desde Shares</button></div>`) + saludHtml(s.regiones.filter(r => r.region === 'USA' || r.region === 'EUR').map(r => ({
+  const bloques = [sh, ...s.regiones.filter(r => r.region === 'USA' || r.region === 'EUR').map(r => ({
     titulo: r.nombre, filas: [
       { ok: !!r.ultimo_dia && dias(r.ultimo_dia, hoyF) <= 3, txtNo: r.ultimo_dia ? 'Atrasado' : 'Falta',
         t: r.ultimo_dia ? `Último día cargado: ${fmtF(r.ultimo_dia)}` : 'Todavía no llegó ningún dato',
         det: r.envio ? `El robot mandó datos el ${cfgEsc(fmtFH(r.envio.at))}${r.envio.origen ? ` (${cfgEsc(r.envio.origen)})` : ''}: ${r.envio.dias_cambiados + r.envio.meses_cambiados ? `${num(r.envio.dias_cambiados + r.envio.meses_cambiados)} dato${r.envio.dias_cambiados + r.envio.meses_cambiados === 1 ? '' : 's'} nuevo${r.envio.dias_cambiados + r.envio.meses_cambiados === 1 ? '' : 's'} o corregido${r.envio.dias_cambiados + r.envio.meses_cambiados === 1 ? '' : 's'}` : 'nada nuevo (ya estaba todo)'}.` : 'El robot del reporte diario todavía no mandó nada.',
         err: r.ultimo_dia && dias(r.ultimo_dia, hoyF) > 3 ? 'Hace más de 3 días que no llegan ventas nuevas: revisá en GitHub (pestaña Actions) que el reporte diario haya corrido.' : '' },
-      { ok: !r.faltan.length, txtNo: 'Revisar', t: r.faltan.length ? `Faltan ${r.faltan.length} día${r.faltan.length > 1 ? 's' : ''} en los últimos 60` : 'Sin días faltantes en los últimos 60',
+      { ok: !r.faltan.length, txtNo: 'Revisar', t: r.faltan.length ? `${r.faltan.length > 1 ? `Faltan ${r.faltan.length} días` : 'Falta 1 día'} en los últimos 60` : 'Sin días faltantes en los últimos 60',
         det: r.faltan.length ? cfgEsc(r.faltan.slice(0, 12).map(fmtF).join(', ') + (r.faltan.length > 12 ? '…' : '')) + '. Si el local cerró ese día no hace falta nada; si no, se recupera corriendo “Rescatar historial” en el robot.' : '' },
       { ok: r.filas > 0, txtNo: 'Vacía', t: 'Historial', det: r.dias_desde ? `Días desde el ${fmtF(r.dias_desde)}${r.meses_desde ? ` · meses desde ${cfgEsc(nomMes(r.meses_desde, true))}` : ''}.` : 'Sin datos.' },
     ],
-  })));
+  }))];
+  // Todo bien: un solo renglón. Si algo falla, aparece solo lo que hay que mirar. El detalle completo queda guardado abajo.
+  const mal = bloques.map(b => ({ ...b, filas: b.filas.filter(f => f && !f.ok) })).filter(b => b.filas.length), us = s.regiones.map(r => r.ultimo_dia).filter(Boolean).sort(), ult = us[us.length - 1];
+  const atras = s.regiones.filter(r => r.ultimo_dia && !['USA', 'EUR'].includes(r.region) && dias(r.ultimo_dia, ult) > 2).map(r => ({ ok: false, txtNo: 'Atrasado', t: `${r.nombre}: ventas hasta el ${fmtF(r.ultimo_dia)}`, det: 'Las demás regiones tienen ventas más nuevas.' }));
+  if (atras.length) mal.unshift({ titulo: 'Regiones', filas: atras });
+  const res = mal.length ? saludHtml(mal) : saludHtml([{ titulo: 'Estado', filas: [{ ok: true, t: 'Todo funciona bien', det: `Ventas de ${num(us.length)} ${us.length === 1 ? 'región cargadas' : 'regiones cargadas'} hasta el ${fmtF(ult)}.${sh.ultima ? ` Última lectura de Shares: ${cfgEsc(fmtFH(sh.ultima))}` : ''}` }] }]);
+  $('#salud').innerHTML = `${res}<div class="acciones cfg-pie-b">${S.ro ? '' : `<button class="btn" id="b-sh-act">${ICO.refresh}Actualizar desde Shares</button>`}<button class="btn" id="b-sal-det" aria-expanded="false">Ver detalle</button></div><div id="sal-det" hidden>${saludHtml(bloques)}</div>`;
+  const bd = $('#b-sal-det'); bd.onclick = () => { const d = $('#sal-det'); d.hidden = !d.hidden; bd.textContent = d.hidden ? 'Ver detalle' : 'Ocultar detalle'; bd.setAttribute('aria-expanded', String(!d.hidden)); };
   const ba = $('#b-sh-act');
   if (ba) ba.onclick = () => { ba.disabled = true; toast('Actualizando desde Shares: los datos aparecen en unos minutos'); api('/api/shares/actualizar', { method: 'POST', body: { plan: true } }).catch(e => toast(e.message, true)); };
 }
@@ -1372,21 +1394,26 @@ const botonLimpiar = (c) => `<button type="button" class="sh-limpiar ${c}" ${hay
 function mostrarLimpiar(el) { $$('.sh-limpiar', el).forEach(b => { b.hidden = !hayFiltrosSh(); }); }
 // Campo de local: se escribe y la lista se va achicando (sin importar tildes ni mayúsculas). Flechas, Enter y Escape.
 // La lista se guarda por región la primera vez que llega de cualquier pantalla de Shares.
+// Regla de la app: todo filtro de local se puede escribir. comboHtml + conectarCombo sirven para cualquiera.
+const comboHtml = (id, valor, ayuda) => `<div class="cb"><input type="text" id="${id}" role="combobox" aria-expanded="false" aria-controls="${id}-l" aria-autocomplete="list" autocomplete="off" spellcheck="false" placeholder="${esc(ayuda)}" value="${esc(valor || '')}"><span class="cb-ch">${ICO.chev}</span><div class="cb-l" id="${id}-l" role="listbox" hidden></div></div>`;
 function conectarLocal(el, elegir) {
-  const inp = $('#sh-loc', el), lista = $('#sh-loc-l', el); if (!inp) return;
+  conectarCombo($('#sh-loc', el), $('#sh-loc-l', el), { valor: () => S.fs?.local || '', opciones: () => S.locSh?.[S.region] || [], todos: true, elegir: (v) => { S.fs = { ...S.fs, local: v, tipo: v ? '' : S.fs.tipo }; elegir(v); } });
+}
+function conectarCombo(inp, lista, { valor, opciones, todos = false, elegir }) {
+  if (!inp) return;
   let act = -1, escribio = false;
-  const actual = () => S.fs?.local || '';
+  const actual = valor;
   const ops = () => $$('.cb-o', lista);
   const marcar = (i) => { const o = ops(); act = o.length ? Math.max(0, Math.min(o.length - 1, i)) : -1; o.forEach((x, k) => x.classList.toggle('act', k === act));
     if (act >= 0) { inp.setAttribute('aria-activedescendant', o[act].id); o[act].scrollIntoView({ block: 'nearest' }); } else inp.removeAttribute('aria-activedescendant'); };
   const pintar = () => {
-    const q = escribio ? sinTilde(inp.value.trim()) : '', ls = S.locSh?.[S.region] || [], sel = actual();
+    const q = escribio ? sinTilde(inp.value.trim()) : '', ls = opciones(), sel = actual();
     let n = 0;
-    const op = (v, t) => `<div class="cb-o${v === sel ? ' sel' : ''}" role="option" id="sh-loc-o${n++}" aria-selected="${v === sel}" data-v="${esc(v)}"><span>${esc(t)}</span>${v === sel ? ICO.check : ''}</div>`;
+    const op = (v, t) => `<div class="cb-o${v === sel ? ' sel' : ''}" role="option" id="${inp.id}-o${n++}" aria-selected="${v === sel}" data-v="${esc(v)}"><span>${esc(t)}</span>${v === sel ? ICO.check : ''}</div>`;
     // primero los que empiezan con lo escrito, después los que lo contienen
     const orden = (xs) => q ? [...xs].sort((a, b) => sinTilde(b.local).startsWith(q) - sinTilde(a.local).startsWith(q)) : xs;
     const grupo = (g) => { const xs = orden(ls.filter(l => l.grupo === g && (!q || sinTilde(l.local).includes(q)))); return xs.length ? `<div class="cb-g">${g}</div>${xs.map(l => op(l.local, l.local)).join('')}` : ''; };
-    const cuerpo = (q ? '' : op('', 'Todos los locales')) + grupo('Propios') + grupo('Franquicias');
+    const sueltos = orden(ls.filter(l => !['Propios', 'Franquicias'].includes(l.grupo) && (!q || sinTilde(l.local).includes(q)))), cuerpo = (q || !todos ? '' : op('', 'Todos los locales')) + grupo('Propios') + grupo('Franquicias') + sueltos.map(l => op(l.local, l.local)).join('');
     lista.innerHTML = !ls.length ? '<div class="cb-v">Cargando los locales…</div>' : cuerpo || '<div class="cb-v">Ningún local coincide con la búsqueda.</div>';
     const i = ops().findIndex(o => o.classList.contains('sel'));
     marcar(escribio ? 0 : Math.max(0, i));   // si borró todo, queda marcado "Todos los locales"
@@ -1394,7 +1421,7 @@ function conectarLocal(el, elegir) {
   const abrir = () => { if (!lista.hidden) return; lista.hidden = false; inp.setAttribute('aria-expanded', 'true'); pintar();
     if (innerWidth <= 860) scrollTo({ top: Math.max(0, inp.getBoundingClientRect().top + scrollY - 100) }); };   // celular: que la lista entre arriba del teclado y de la barra de abajo
   const cerrar = () => { lista.hidden = true; escribio = false; inp.setAttribute('aria-expanded', 'false'); inp.removeAttribute('aria-activedescendant'); inp.value = actual(); };
-  const tomar = (v) => { const cambia = v !== actual(); if (cambia) S.fs = { ...S.fs, local: v, tipo: v ? '' : S.fs.tipo }; cerrar(); inp.blur(); if (cambia) elegir(v); };
+  const tomar = (v) => { const cambia = v !== actual() && (v || todos); escribio = false; lista.hidden = true; if (cambia) elegir(v); cerrar(); inp.blur(); };
   inp.onfocus = () => { inp.select(); abrir(); };
   inp.onclick = abrir;
   inp.oninput = () => { escribio = true; abrir(); pintar(); };
@@ -1433,7 +1460,14 @@ function conectarBarraShares(el, repintar, { recargarLocal = false } = {}) {
     S.fs = { ...S.fs, preset: '', desde: d, hasta: h }; router();
   });
 }
-const urlSh = (ruta) => `/api/${ruta}?region=${S.region}&desde=${S.fs.desde}&hasta=${S.fs.hasta}${ruta === 'analisis' && S.fs.local ? '&local=' + encodeURIComponent(S.fs.local) : ''}`;
+const urlSh = (ruta) => `/api/${ruta}?region=${S.region}&desde=${S.fs.desde}&hasta=${S.fs.hasta}${ruta === 'analisis' ? '&detalle=1' : ''}`;
+// Análisis de un solo local, armado con lo que ya se bajó de toda la región (igual a lo que contestaría el servicio)
+function analisisDe(r, local) {
+  if (!local || !r.por_local) return r;
+  const g = r.locales.find(l => l.local === local)?.grupo || 'Propios', P = r.por_local, uno = (o) => o && o[local] !== undefined ? { [local]: o[local] } : {}, K = ['v', 'o', 'kg', 'hi', 'ef', 'tj', 'mp', 'on'];
+  const pasar = (o, ks) => Object.fromEntries(Object.entries(o || {}).map(([k, a]) => [k, Object.fromEntries(ks.map((x, i) => [x, a[i]]))])), en = (x) => x && Object.keys(x).length ? { [g]: x } : {};
+  return { ...r, local, por_local: null, meses: uno(r.meses), meses_grupo: en(pasar(P.meses[local], K)), semanas: en(P.semanas[local]), periodo: uno(r.periodo), periodo_ant: uno(r.periodo_ant), dias_semana: uno(r.dias_semana), diario: en(pasar(P.diario[local], K.slice(0, 3))), locales: r.locales.filter(l => l.local === local) };
+}
 function sinShares(el, titulo) {
   el.innerHTML = `<div class="encabezado"><div><h1>${titulo}</h1><p>${esc(reg().nombre)}</p></div></div>
     <div class="panel"><div class="vacio"><span class="grande">Esta información sale de Shares</span>Estados Unidos no está en Shares: sus ventas llegan del robot de TouchBistro. Elegí otra región arriba a la derecha.</div></div>`;
@@ -1615,12 +1649,12 @@ async function vistaCobros(el) {
       c.innerHTML = `<div class="tabla-wrap tabla-mm"><table class="t-locales t-sh"><thead><tr><th class="fija">Local</th><th class="num">Total</th>${cs.map(([x]) => `<th class="num">${x.n}</th><th class="num">%</th>`).join('')}</tr></thead><tbody>${ls.map(l => `<tr class="click" data-local="${esc(l.n)}" data-ir="${esc(l.n)}"><td class="fija"><b>${esc(l.n)}</b></td><td class="num">${money(l.t)}</td>${cs.map(([, q]) => `<td class="num">${money(l.m[q])}</td><td class="num">${pct1(l.p[q])}</td>`).join('')}</tr>`).join('')}</tbody><tfoot><tr class="tot"><td class="fija">Total</td><td class="num">${money(red.t)}</td>${cs.map(([, q]) => `<td class="num">${money(red.m[q])}</td><td class="num">${pct1(red.p[q])}</td>`).join('')}</tr></tfoot></table></div>`;
       prepararTablasLargas(c); filtrarLocales(); return; }
     if (!ls.some(l => l.n === E.loc)) E.loc = ls[0].n;
-    c.innerHTML = `<div class="cb-sel"><label class="mo-ord"><span>Local</span><select id="cb-local">${[...ls].sort((a, b) => a.n.localeCompare(b.n, 'es')).map(l => `<option value="${esc(l.n)}">${esc(l.n)}</option>`).join('')}</select></label><p id="cb-lf"></p></div>
+    c.innerHTML = `<div class="cb-sel"><div class="mo-ord"><label for="cb-local">Local</label>${comboHtml('cb-local', E.loc, 'Escribir un local')}</div><p id="cb-lf"></p></div>
       <div class="cb-hu"><div class="cb-dos"><figure>${heladoSvg(partes(red.p), { W: 170, H: 260, etiqueta: 'La red' })}<figcaption>La red</figcaption></figure><figure><div id="cb-lh"></div><figcaption id="cb-ln"></figcaption></figure></div><div class="cb-lz" id="cb-lz"></div></div>`;
     const lz = $('#cb-lz', c), cs = COBROS.map((x, q) => ({ ...x, q })).filter(x => usados[x.q]); let pts = [], W = 0, X, alto, ch;
     const local = () => { const l = ls.find(x => x.n === E.loc), d = cs.map(x => ({ x, d: l.p[x.q] - red.p[x.q] })).sort((a, b) => Math.abs(b.d) - Math.abs(a.d))[0];
       $('#cb-lf', c).textContent = Math.abs(d.d) < 2 ? 'Cobra casi igual que la red.' : `Cobra ${pct1(l.p[d.x.q])} ${d.x.f}, ${Math.abs(d.d).toLocaleString('es-AR', { maximumFractionDigits: 1, minimumFractionDigits: 1 })} puntos ${d.d > 0 ? 'más' : 'menos'} que la red.`;
-      $('#cb-lh', c).innerHTML = heladoSvg(partes(l.p), { W: 170, H: 260, etiqueta: l.n }); $('#cb-ln', c).textContent = l.n; $('#cb-local', c).value = l.n;
+      $('#cb-lh', c).innerHTML = heladoSvg(partes(l.p), { W: 170, H: 260, etiqueta: l.n }); $('#cb-ln', c).textContent = l.n; if (document.activeElement?.id !== 'cb-local') $('#cb-local', c).value = l.n;
       const m = pts.filter(p => p.n === l.n); $('.cb-marca', lz).innerHTML = `<path d="M${m.map(p => `${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join('L')}"/>${m.map(p => { const iz = p.x > W - 74; return `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="9" fill="${p.c}"/><rect x="${(p.x + (iz ? -66 : 13)).toFixed(1)}" y="${(p.y - 11).toFixed(1)}" width="53" height="22" rx="11"/><text x="${(p.x + (iz ? -39.5 : 39.5)).toFixed(1)}" y="${(p.y + 4.5).toFixed(1)}" text-anchor="middle">${pct1(p.p)}</text>`; }).join('')}`; };
     const pintar = (w) => { W = w; ch = w < 620; const izq = ch ? 14 : 128, carril = ch ? 92 : 84, mxP = Math.max(...ls.flatMap(l => cs.map(x => l.p[x.q]))), tope = mxP > 80 ? 100 : mxP > 60 ? 80 : 60; alto = cs.length * carril + 26; X = (p) => izq + p / tope * (W - izq - 16);
       const mxT = Math.max(...ls.map(l => l.t)), md = carril / 2 - (ch ? 16 : 8); pts = [];
@@ -1631,7 +1665,7 @@ async function vistaCobros(el) {
     const elegir = (n) => { if (n && n !== E.loc) { E.loc = n; local(); } };
     lz.onpointerover = (e) => { if (e.pointerType === 'mouse') elegir(e.target.closest('.cb-pt')?.dataset.n); };
     lz.onclick = (e) => { const b = lz.getBoundingClientRect(), x = e.clientX - b.left, y = e.clientY - b.top, q = pts.map(p => [(p.x - x) ** 2 + (p.y - y) ** 2, p]).sort((a, z) => a[0] - z[0])[0]; if (q && q[0] < 500) elegir(q[1].n); };
-    $('#cb-local', c).onchange = (e) => elegir(e.target.value);
+    conectarCombo($('#cb-local', c), $('#cb-local-l', c), { valor: () => E.loc, opciones: () => ls.map(l => ({ local: l.n, grupo: l.g })).sort((a, b) => a.local.localeCompare(b.local, 'es')), elegir });
     alAncho(lz, pintar);
   };
   arriba(); minis(); abajo();
@@ -1663,7 +1697,7 @@ async function saludShares() {
       <td><b>${cfgEsc(NOM_P[p.pais] || p.pais)}</b></td><td class="n">${num(p.locales)}</td>
       <td>${p.ventas_desde ? `${fmtF(p.ventas_desde)} al ${fmtF(p.ventas_hasta)}` : '—'}</td>
       <td>${p.pendientes ? `<span class="cfg-b no">Faltan ${num(p.pendientes)}</span>` : '<span class="cfg-b ok">Completo</span>'}</td></tr>`).join('')}</tbody></table></div>` : 'Todavía nada.';
-  return { titulo: 'Shares (Europa, Argentina, Uruguay, Chile y Paraguay)', filas: [
+  return { titulo: 'Shares (Europa, Argentina, Uruguay, Chile y Paraguay)', ultima: u.at, filas: [
     { ok: s.configurado, txtNo: 'Falta', t: s.configurado ? 'Conexión con Shares (a través de Facturas)' : 'Falta el enlace con Facturas', det: s.configurado ? 'Se actualiza sola: primero lo de los últimos días y después el historial hacia atrás.' : 'En Cloudflare: ventas-api → Settings → Bindings → Add → Service binding, nombre FACTURAS, Worker facturas-api.' },
     { ok: !u.error && !u.frenado, txtNo: u.error ? 'Error' : 'Frenada', t: u.at ? `Última actualización: ${cfgEsc(fmtFH(u.at))}` : 'Todavía no corrió', det: u.error ? cfgEsc(u.error) : u.at ? (u.plan ? 'Preparó la lista de consultas del día.' : `${num(u.hechas || 0)} consulta${u.hechas === 1 ? '' : 's'} a Shares${u.errores ? ` · ${num(u.errores)} con error` : ''}${u.frenado ? ' · Shares pidió esperar: sigue en la próxima' : ''}.`) : '' },
     ...(s.errores || []).length ? s.errores.map(e => ({ ok: false, txtNo: e.tipo === 'ing' ? 'Falta' : 'Revisar',
@@ -1790,8 +1824,9 @@ async function vistaAnalisis(el) {
   const conectarTop = (c) => { const tl = $('#an-top-loc', c); if (!tl || !r._topLoc) return; tl.innerHTML = r._topLoc(S.anCat);
     $$('.an-top button[data-cat]', c).forEach(b => b.onclick = () => { S.anCat = b.dataset.cat; $$('.an-top button[data-cat]', c).forEach(x => x.classList.toggle('on', x === b)); tl.innerHTML = r._topLoc(S.anCat); filtrarLocales(); }); };
   conectarBarraShares(el, pintar, { recargarLocal: true });
-  r = await api(urlSh('analisis'));
-  guardarLocalesSh(r.locales);
+  const todo = await api(urlSh('analisis'));
+  guardarLocalesSh(todo.locales);
+  r = analisisDe(todo, S.fs.local);
   pintar();
 }
 
@@ -1995,7 +2030,6 @@ function semanaDelAnio(f) { const d = new Date(f + 'T12:00:00Z'), ene1 = new Dat
 //  termómetros, nube con los locales más afectados y tarjetas de pronóstico. Local y tipo de local: los filtros de siempre (S.fs).
 // ===========================================================================
 const PER_CLIMA = [['3', '3 meses'], ['6', '6 meses'], ['12', '12 meses'], ['todo', 'Todo lo cargado']];
-const urlClima = (region, p) => { const [d, h] = rangoClima(p, region); return `/api/clima?region=${region}&desde=${d}&hasta=${h}&v=2`; };
 function rangoClima(p, region = S.region) {
   const u = S.ultimo[region] || diaAR(-1);
   if (p === 'todo') return [sumarDiasF(u, -760), u];
@@ -2033,6 +2067,122 @@ function nubeLarga(W) {
   const n = Math.max(4, Math.round(W / 105)), paso = (W - 60) / (n - 1);
   return `<svg class="nb-n" width="${W}" height="96" viewBox="0 0 ${W} 96" aria-hidden="true"><rect x="4" y="50" width="${W - 8}" height="38" rx="19"/>${Array.from({ length: n }, (_, i) => { const r = i === 0 || i === n - 1 ? 26 : 30 + azar(i, 7) * 14; return `<circle cx="${(30 + paso * i).toFixed(0)}" cy="${(62 - r * 0.42).toFixed(0)}" r="${r.toFixed(0)}"/>`; }).join('')}${Array.from({ length: n - 1 }, (_, i) => `<circle cx="${(30 + paso * (i + 0.5)).toFixed(0)}" cy="50" r="30"/>`).join('')}</svg>`;
 }
+// 2.1.0: LA CUENTA DEL CLIMA SE HACE ACÁ. La app baja una vez los datos de la región (/api/clima-datos) y cambiar de local, tipo o período no consulta nada.
+// Este bloque es copia exacta de ventas-api (entre <clima-app> y </clima-app>, más climaCalcular): se cambia allá y se vuelve a copiar.
+const climaArmar = (() => {
+const r2 = (x) => Math.round((Number(x) || 0) * 100) / 100;
+const CLIMA_H0 = 11, CLIMA_HORAS = 13, CLIMA_MIN_HORAS = 11, CLIMA_LLUVIA_H = 3, CLIMA_PISO = '2025-01-01';
+const climaNorm = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+const climaMed = (a) => { if (!a.length) return null; const s = [...a].sort((x, y) => x - y), n = s.length; return n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2; };
+const CLIMA_FERIADOS = { AR: '2025:0101,0303,0304,0324,0402,0417,0418,0501,0502,0525,0616,0620,0709,0815,0817,1012,1121,1124,1208,1225 2026:0101,0216,0217,0323,0324,0402,0403,0501,0525,0615,0620,0709,0710,0817,1012,1109,1123,1207,1208,1225 2027:0101,0208,0209,0324,0325,0326,0402,0501,0525,0620,0621,0709,0816,1011,1120,1208,1225 2028:0101,0228,0229,0324,0402,0413,0414,0501,0525,0617,0620,0709,0821,1016,1120,1208,1225', UY: '2025:0101,0501,0718,0825,1225 2026:0101,0501,0718,0825,1225 2027:0101,0501,0718,0825,1225 2028:0101,0501,0718,0825,1225', CL: '2025:0101,0418,0419,0501,0521,0620,0629,0716,0815,0918,0919,1012,1031,1101,1208,1225 2026:0101,0403,0404,0501,0521,0621,0629,0716,0815,0918,0919,1012,1031,1101,1208,1225 2027:0101,0326,0327,0501,0521,0621,0628,0716,0815,0917,0918,0919,1011,1031,1101,1208,1225 2028:0101,0414,0415,0501,0521,0620,0626,0716,0815,0918,0919,1009,1027,1101,1208,1225', PY: '2025:0101,0303,0417,0418,0420,0501,0514,0515,0616,0815,0929,1208,1225 2026:0101,0301,0402,0403,0405,0501,0514,0515,0612,0622,0815,0929,1208,1225 2027:0101,0301,0325,0326,0328,0501,0514,0515,0612,0620,0815,0929,1208,1225 2028:0101,0301,0413,0414,0416,0501,0514,0515,0612,0620,0815,0929,1208,1225', ES: '2025:0101,0106,0418,0501,0815,1101,1206,1208,1225 2026:0101,0106,0403,0501,0815,1012,1208,1225 2027:0101,0106,0326,0501,1012,1101,1206,1208,1225 2028:0101,0106,0414,0501,0815,1012,1101,1206,1208,1225', IT: '2025:0101,0106,0420,0421,0425,0501,0602,0815,1101,1102,1208,1225,1226 2026:0101,0106,0405,0406,0425,0501,0602,0815,1004,1101,1208,1225,1226 2027:0101,0106,0328,0329,0425,0501,0602,0815,1004,1101,1107,1208,1225,1226 2028:0101,0106,0416,0417,0425,0501,0602,0815,1004,1101,1105,1208,1225,1226', US: '2025:0101,0120,0217,0526,0619,0704,0901,1127,1225 2026:0101,0119,0216,0525,0619,0703,0704,0907,1126,1225 2027:0101,0118,0215,0531,0618,0619,0704,0705,0906,1125,1224,1225,1231 2028:0101,0117,0221,0529,0619,0704,0904,1110,1123,1225' };
+const climaFer = {};
+function climaFeriados(pais) {
+  if (!climaFer[pais]) { climaFer[pais] = new Set(); climaFer[pais].id = Object.keys(climaFer).length - 1; for (const a of (CLIMA_FERIADOS[pais] || '').split(' ')) { const [y, ds] = a.split(':'); for (const d of (ds || '').split(',')) if (d) climaFer[pais].add(Date.UTC(+y, +d.slice(0, 2) - 1, +d.slice(2)) / 864e5); } }
+  return climaFer[pais];
+}
+const climaPais = (region, L) => region === 'EUR' ? (L?.ciudad === 'Roma' ? 'IT' : 'ES') : region === 'USA' ? 'US' : region;
+const CLIMA_EXTREMO = 35, CLIMA_DIAS_MIN = 15;
+function climaCalcular(ventas, clima, mapa, desde, hasta, region) {
+  // las fechas se pasan a número de día: con 111 locales y un año, sumar días como texto es muy lento
+  const nd = (f) => Date.UTC(+f.slice(0, 4), +f.slice(5, 7) - 1, +f.slice(8, 10)) / 864e5, memo = new Map(), dia = (f) => { let n = memo.get(f); if (n === undefined) memo.set(f, n = nd(f)); return n; };
+  const D0 = nd(desde), D1 = nd(hasta), cn = {};
+  for (const e in clima) { cn[e] = new Map(); for (const f in clima[e]) cn[e].set(dia(f), clima[e][f]); }
+  const por = new Map(); for (const v of ventas) { if (!(v.venta > 0)) continue; let m = por.get(v.local); if (!m) por.set(v.local, m = new Map()); m.set(dia(v.fecha), v.venta); }
+  const tNormal = new Map();   // temperatura normal de la época: promedio de las máximas de los 14 días de cada lado
+  const normalT = (est, d) => { const k = est + d; if (tNormal.has(k)) return tNormal.get(k); let s = 0, n = 0; for (let i = -14; i <= 14; i++) { if (!i) continue; const x = cn[est]?.get(d + i); if (x && x.tmax != null) { s += x.tmax; n++; } } const r = n >= 14 ? s / n : null; tNormal.set(k, r); return r; };
+  // Día especial: feriado, víspera de feriado o fiestas
+  const memoE = new Map(), especial = (d, fer) => { const k = d * 8 + fer.id; let q = memoE.get(k); if (q !== undefined) return q; const f = new Date(d * 864e5), md = (f.getUTCMonth() + 1) * 100 + f.getUTCDate(); q = md >= 1222 || md <= 106 ? 'fiestas' : fer.has(d) ? 'feriado' : fer.has(d + 1) ? 'vispera' : ''; memoE.set(k, q); return q; };
+  // Lo habitual: el mismo día de la semana, 4 semanas antes y 4 después, sin días especiales. Se promedia lo de antes con lo de después
+  // (con al menos 2 de cada lado) para que la temporada que sube o baja no se confunda con el clima.
+  const lado = (m, d, fer, ns) => { const o = []; for (const n of ns) { const x = m.get(d + n); if (x > 0 && !especial(d + n, fer)) o.push(x); } return o; };
+  const habitual = (m, d, fer) => { const a = lado(m, d, fer, [-28, -21, -14, -7]), b = lado(m, d, fer, [7, 14, 21, 28]); return a.length < 2 || b.length < 2 ? null : (climaMed(a) + climaMed(b)) / 2; };
+  const calMes = [[], [], []], calEsp = { feriado: [], vispera: [], fiestas: [] };
+  const pts = [], cuenta = { dias: 0, sin_dato: 0, sin_habitual: 0, especiales: 0 };
+  for (const [local, m] of por) {
+    const L = mapa.get(climaNorm(local)); if (!L || !L.est) continue;
+    const esp = climaFeriados(climaPais(region, L));
+    for (const [d, v] of m) {
+      if (d < D0 || d > D1) continue; cuenta.dias++;
+      const h = habitual(m, d, esp), que = especial(d, esp);
+      if (h && !que) { const dm = new Date(d * 864e5).getUTCDate(); calMes[dm <= 10 ? 0 : dm <= 20 ? 1 : 2].push({ f: d, i: v / h - 1 }); }
+      else if (h) calEsp[que].push({ f: d, i: v / h - 1 });
+      if (que) { cuenta.especiales++; continue; }
+      const c = cn[L.est]?.get(d); if (!c || c.horas < CLIMA_MIN_HORAS) { cuenta.sin_dato++; continue; }
+      if (!h) { cuenta.sin_habitual++; continue; }
+      const tn = normalT(L.est, d);
+      pts.push({ local, est: L.est, f: d, v, h, i: v / h - 1, ll: c.lluvia, nb: c.nubes, tr: c.tormenta, t: c.tmax, dt: tn == null || c.tmax == null ? null : c.tmax - tn, tipo: L.tipo });
+    }
+  }
+  // Momento del mes (cuando se cobra): se mide siempre; solo si pesa de verdad (8 puntos o más entre tramos) se descuenta
+  const tramos = calMes.map(q => q.length ? climaMed(q.map(x => x.i)) : 0), pesaMes = calMes.every(q => new Set(q.map(x => x.f)).size >= 40) && Math.max(...tramos) - Math.min(...tramos) >= 0.08;
+  if (pesaMes) for (const x of pts) { const dm = new Date(x.f * 864e5).getUTCDate(); x.h *= 1 + tramos[dm <= 10 ? 0 : dm <= 20 ? 1 : 2]; x.i = x.v / x.h - 1; }
+  // Cada resultado lleva sus días distintos y si la diferencia es clara: tiene que superar el vaivén propio de la venta (dos errores de la mediana).
+  // Los locales que comparten estación y fecha cuentan como un solo día: les tocó el mismo clima.
+  const res = (q, clave = (x) => x.est + x.f, min = CLIMA_DIAS_MIN) => {
+    if (!q.length) return { n: 0, dias: 0, var: null, claro: false, alcanza: false };
+    const v = climaMed(q.map(x => x.i)), dias = new Set(q.map(clave)).size, err = 1.858 * climaMed(q.map(x => Math.abs(x.i - v))) / Math.sqrt(dias);
+    return { n: q.length, dias, var: v, alcanza: dias >= min, claro: dias >= min && Math.abs(v) >= 0.01 && Math.abs(v) > 2 * err };
+  };
+  const cal = { mes: calMes.map((q, k) => ({ k: ['1-10', '11-20', '21-fin'][k], ...res(q, x => x.f) })), pesa_mes: pesaMes, especiales: Object.entries(calEsp).map(([k, q]) => ({ k, ...res(q, x => x.f, 5) })) };
+  const lluvia = [['sin', (x) => x.ll === 0], ['aislada', (x) => x.ll >= 1 && x.ll < CLIMA_LLUVIA_H], ['h3', (x) => x.ll >= CLIMA_LLUVIA_H && x.ll < 6], ['h6', (x) => x.ll >= 6]].map(([k, fn]) => ({ k, ...res(pts.filter(fn)) }));
+  // Escenas: sol y nublado son días sin lluvia (nublado: 8 horas o más con el cielo cubierto; sol: 4 o menos). Tormenta: rayos en la estación, llueva mucho o poco.
+  const escenas = [['sol', (x) => x.ll === 0 && x.nb != null && x.nb <= 4], ['nublado', (x) => x.ll === 0 && x.nb >= 8], ['lluvia', (x) => x.ll >= CLIMA_LLUVIA_H && x.ll < 6 && !(x.tr > 0)], ['lluviazo', (x) => x.ll >= 6 && !(x.tr > 0)], ['tormenta', (x) => x.tr > 0 && x.ll > 0]].map(([k, fn]) => ({ k, ...res(pts.filter(fn)) }));
+  // Día por día: la venta de todos contra lo habitual, y qué parte de la red (pesada por su venta) tuvo lluvia
+  const dd = new Map();
+  for (const x of pts) { let o = dd.get(x.f); if (!o) dd.set(x.f, o = { v: 0, h: 0, l: 0, r: 0, t: 0, tn: 0, hl: 0 }); o.v += x.v; o.h += x.h; if (x.ll >= CLIMA_LLUVIA_H) o.l += x.h; if (x.tr > 0 && x.ll > 0) o.r += x.h; o.hl += x.ll * x.h; if (x.t != null) { o.t += x.t * x.h; o.tn += x.h; } }
+  const hMed = climaMed([...dd.values()].map(o => o.h)) || 0;
+  const diario = [...dd].filter(([, o]) => o.h >= hMed * 0.35).sort((a, b) => a[0] - b[0]).map(([d, o]) => [new Date(d * 864e5).toISOString().slice(0, 10), Math.round((o.v / o.h - 1) * 1000) / 10, Math.round(o.l / o.h * 100), Math.round(o.hl / o.h * 10) / 10, o.r > o.h * 0.15 ? 1 : 0, o.tn ? Math.round(o.t / o.tn) : null, Math.round(o.v), Math.round(o.h)]);
+  const secos = pts.filter(x => x.ll === 0 && x.dt != null);
+  const temp = [['mfrio', (x) => x.dt < -4], ['frio', (x) => x.dt >= -4 && x.dt < -2], ['normal', (x) => Math.abs(x.dt) <= 2], ['calor', (x) => x.dt > 2 && x.dt <= 4], ['mcalor', (x) => x.dt > 4]].map(([k, fn]) => ({ k, ...res(secos.filter(fn)) }));
+  // Por estación del año: más calor o más frío que lo normal no pesa igual en invierno que en verano
+  const sur = !['EUR', 'USA'].includes(region), epoca = (d) => { const m = new Date(d * 864e5).getUTCMonth(); return ['verano', 'otono', 'invierno', 'primavera'][(Math.floor(((m + 1) % 12) / 3) + (sur ? 0 : 2)) % 4]; };
+  const epocas = ['invierno', 'primavera', 'verano', 'otono'].map(k => { const q = secos.filter(x => epoca(x.f) === k); return { k, frio: res(q.filter(x => x.dt < -2)), normal: res(q.filter(x => Math.abs(x.dt) <= 2)), calor: res(q.filter(x => x.dt > 2)) }; });
+  const extremo = { desde: CLIMA_EXTREMO, ...res(secos.filter(x => x.t >= CLIMA_EXTREMO)) };
+  const conLluvia = pts.filter(x => x.ll >= CLIMA_LLUVIA_H);
+  const diasLluvia = new Set(conLluvia.map(x => x.est + x.f)).size;
+  const pl = new Map(); for (const x of pts) { let q = pl.get(x.local); if (!q) pl.set(x.local, q = []); q.push(x); }
+  const locales = [...por.keys()].map(local => { const q = pl.get(local) || [], a = q.filter(x => x.ll >= CLIMA_LLUVIA_H), b = q.filter(x => x.ll === 0 && x.dt != null && x.dt > 2); return { local, dias: q.length, lluvia: res(a), calor: res(b) }; }).filter(x => x.dias);
+  const tipos = ['calle', 'shopping'].map(k => ({ k, ...res(conLluvia.filter(x => x.tipo === k)) }));
+  const base = conLluvia.reduce((a, x) => a + x.h, 0), real = conLluvia.reduce((a, x) => a + x.v, 0), total = pts.reduce((a, x) => a + x.v, 0);
+  return { cuenta: { ...cuenta, usados: pts.length }, dias_lluvia: diasLluvia, alcanza: conLluvia.length >= 20 && diasLluvia >= CLIMA_DIAS_MIN, lluvia, temp, epocas, extremo, cal, escenas, diario, dia_tipico: dd.size ? r2([...dd.values()].reduce((a, o) => a + o.h, 0) / dd.size) : null, locales, tipos, impacto: { dif: r2(real - base), total: r2(total), claro: res(conLluvia).claro } };
+}
+function climaArmar(D, { desde, hasta: hasta0, local: soloLocal = '', tipo = '', hoy }) {
+  const mas = (f, n) => new Date(Date.parse(f + 'T12:00:00Z') + n * 864e5).toISOString().slice(0, 10), entre = (a, b) => Math.round((Date.parse(b + 'T12:00:00Z') - Date.parse(a + 'T12:00:00Z')) / 864e5) + 1;
+  const hasta = hasta0 >= hoy ? mas(hoy, -1) : hasta0, region = D.region;   // el día en curso no está completo
+  const pasan = D.lista.filter(l => (!soloLocal || l[0] === soloLocal) && (!tipo || l[1] === tipo)), ests = [...new Set(pasan.map(l => l[4]).filter(Boolean))];
+  const mapa = new Map(D.lista.filter(l => l[2]).map(l => [climaNorm(l[0]), { ciudad: l[2], tipo: l[3], est: l[4], km: l[5] }]));
+  const d0 = mas(desde, -28), h0 = mas(hasta, 28), fechas = new Map(), dia = (f0, n) => { const k = f0 + n; let f = fechas.get(k); if (!f) fechas.set(k, f = mas(f0, n)); return f; };
+  const ventas = [], clima = {}, cob = {};
+  for (const l of pasan) { const a = D.ventas[l[0]]; if (a) a[1].forEach((v, n) => { if (v > 0) { const f = dia(a[0], n); if (f >= d0 && f <= h0) ventas.push({ local: l[0], fecha: f, venta: v }); } }); }
+  const cob0 = [desde, D.ventas_desde || desde, CLIMA_PISO].sort().pop(), nDias = Math.max(1, entre(cob0, hasta));   // cobertura: sobre los días en que además hay ventas
+  for (const e of ests) { const a = D.est[e]?.d; if (a) a[1].forEach((x, n) => { if (!x) return; const f = dia(a[0], n); if (f < d0 || f > h0) return; (clima[e] ||= {})[f] = { tmax: x[0], horas: x[1], lluvia: x[2], nubes: x[3], tormenta: x[4] }; if (f >= cob0 && f <= hasta && x[1] >= CLIMA_MIN_HORAS) cob[e] = (cob[e] || 0) + 1; }); }
+  const r = climaCalcular(ventas, clima, mapa, desde, hasta, region);
+  const est = pasan.map(l => ({ local: l[0], grupo: l[1], ciudad: l[2], tipo: l[3], estacion: l[4] ? D.est[l[4]].n : null, km: l[5], cobertura: l[4] ? Math.round((cob[l[4]] || 0) / nDias * 100) : null }));
+  const ciudades = new Map();
+  for (const l of pasan) { const p = l[6] && D.pron[l[6]]; if (!p) continue; const x = ciudades.get(l[2]) || { ciudad: l[2], locales: 0, dias: p.filter(q => q.f >= hoy) }; x.locales++; ciudades.set(l[2], x); }
+  // A cada estación se le pide el clima desde la primera venta de SUS locales. Con el historial a medio bajar no se manda ningún resultado: saldrían de pocos días y engañan.
+  const faltanVentas = !!D.cv && D.cv.completo_desde > desde, metaEst = (e) => [desde, D.est[e].ini || desde, CLIMA_PISO].sort().pop();
+  const faltaEst = (e) => { const x = D.est[e]; if (x.fija || (x.ini || '') > hasta) return false; return !x.bajado || x.bajado > metaEst(e); };
+  const cargando = faltanVentas || ests.some(faltaEst); let avance = null;
+  if (cargando) {
+    const xs = ests.filter(e => !D.est[e].fija), parte = (e) => { if (!faltaEst(e)) return 1; const b = D.est[e].bajado, m = metaEst(e); return b ? Math.min(1, Math.max(0, entre(b < m ? m : b, hoy) / Math.max(1, entre(m, hoy)))) : 0; };
+    avance = Math.min(99, Math.floor(xs.reduce((a, e) => a + parte(e), 0) / Math.max(1, xs.length) * 100));
+    if (faltanVentas) avance = Math.min(avance, D.cv.avance);
+    Object.assign(r, { alcanza: false, lluvia: [], temp: [], epocas: [], extremo: null, cal: null, escenas: [], diario: [], tipos: [], dia_tipico: null, impacto: null, locales: [] });
+  }
+  return { region, moneda: D.moneda, desde, hasta, ...r, estaciones: est, cargando, avance, ventas_desde: D.ventas_desde, ventas_dias: D.ventas_dias, carga: { ultima: D.ultima, estaciones: D.estaciones },
+    pronostico: [...ciudades.values()].sort((a, b) => b.locales - a.locales || a.ciudad.localeCompare(b.ciudad, 'es')) };
+}
+return climaArmar;
+})();
+const climaDatosDe = new Map(), climaHecho = new Map();   // región -> { txt, datos }; y resultados ya calculados
+const hoyClima = () => new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10);
+const urlClimaDatos = (region) => '/api/clima-datos?region=' + region;
+function climaDe(region, datos, q) {
+  const txt = GUARDADO.get(urlClimaDatos(region))?.txt || '', k = [region, txt.length, datos.ventas_dias, q.desde, q.hasta, q.local || '', q.tipo || '', hoyClima(), GUARDADO.get(urlClimaDatos(region))?.at || 0].join('|');
+  if (!climaHecho.has(k)) { if (climaHecho.size > 60) climaHecho.clear(); climaHecho.set(k, JSON.stringify(climaArmar(datos, { ...q, hoy: hoyClima() }))); }
+  return JSON.parse(climaHecho.get(k));
+}
 async function vistaClima(el) {
   const F = filtrosShares(); S.clP = S.clP || '12';
   const hay = S.clP !== '12' || !!S.fs.local || !!S.fs.tipo;
@@ -2048,10 +2198,9 @@ async function vistaClima(el) {
   conectarLocal(el, () => router());
   $('#sh-pre', el).onclick = (e) => { const b = e.target.closest('[data-p]'); if (b && b.dataset.p !== S.clP) { S.clP = b.dataset.p; router(); } };
   $('#sh-tipo', el).onclick = (e) => { const b = e.target.closest('[data-t]'); if (b && b.dataset.t !== (S.fs.tipo || '')) { S.fs = { ...S.fs, tipo: b.dataset.t, local: '' }; router(); } };
-  const base = urlClima(S.region, S.clP);
-  const r = await api(`${base}${S.fs.local ? '&local=' + encodeURIComponent(S.fs.local) : ''}${S.fs.tipo ? '&tipo=' + encodeURIComponent(S.fs.tipo) : ''}`);
-  if (!S.fs.local && !S.fs.tipo) guardarLocalesSh(r.estaciones);
-  else if (!S.locSh?.[S.region]) api(base, { aparte: true }).then(x => guardarLocalesSh(x.estaciones)).catch(() => {});
+  const datos = await api(urlClimaDatos(S.region)), [desde, hasta] = rangoClima(S.clP);
+  guardarLocalesSh(datos.lista.map(x => ({ local: x[0], grupo: x[1] })));
+  const r = climaDe(S.region, datos, { desde, hasta, local: S.fs.local || '', tipo: S.fs.tipo || '' });
   if (!r.cal && !r.cargando) Object.assign(r, { alcanza: false, cargando: true });
   const c = $('#cl-c', el), c2 = $('#cl-r', el); if (!c || !c2) return;
   c.innerHTML = climaEscena(r); c2.innerHTML = climaResto(r);
