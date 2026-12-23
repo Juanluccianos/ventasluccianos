@@ -1509,3 +1509,10 @@ html, body { touch-action: manipulation; }
 .cl-dos { margin-bottom: 16px; } .cl-dos > .panel { margin: 0; }
 @media (max-width: 720px) { .ep { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; } .ep-c .tm-t { height: 108px; } .qm-f { grid-template-columns: 118px minmax(0, 1fr) 76px; gap: 10px; font-size: 13px; } .qm-f b { font-size: 14px; } }
 .av-carga { margin-bottom: 16px; }
+
+/* 1.8.0: diferencia orientativa y locales que más cambian */
+.es-loc { margin: 8px 0 0; font-size: 15px; line-height: 1.45; opacity: .92; }
+.es-loc:empty { display: none; }
+.es.dudosa .es-num { opacity: .82; }
+.esperando { opacity: .5; pointer-events: none; }
+.dud, .nb-c.dudoso strong { color: var(--muted) !important; }
