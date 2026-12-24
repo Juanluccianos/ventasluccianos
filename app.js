@@ -269,6 +269,7 @@ const ICO = {
   analisis: svgI('<path d="M3 3v18h18"/><path d="m7 14 4-4 3 3 5-6"/>'),
   clima: svgI('<path d="M7 15.5a4 4 0 0 1-.5-7.97A5.5 5.5 0 0 1 17 9a3.3 3.3 0 0 1 .5 6.5"/><path d="M9 18v2M12.5 16v4M16 18v2"/>'),
   helado: svgI('<path d="M7 10a5 5 0 0 1 10 0"/><path d="M6.5 10h11L12 21z"/>'),
+  regalo: svgI('<rect x="4" y="11" width="16" height="9" rx="1.500"/><path d="M3 7.500h18V11H3zM12 7.500V20M12 7.500C10.500 3.500 6.500 3.500 7 6c.200 1.100 2 1.500 5 1.500ZM12 7.500c1.500-4 5.500-4 5-1.500-.200 1.100-2 1.500-5 1.500Z"/>'),
   caja: svgI('<rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18M7 15h3"/>'),
   recibo: svgI('<path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6"/>'),
   zeta: svgI('<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M9 8h6l-6 8h6"/>'),
@@ -447,6 +448,7 @@ const RUTAS = [
   { re: /^#\/analisis$/, v: vistaAnalisis, nav: 'analisis', miga: 'Reportes / <b>Análisis</b>' },
   { re: /^#\/clima$/, v: vistaClima, nav: 'clima', miga: 'Reportes / <b>Clima</b>' },
   { re: /^#\/(?:cobros|caja|gastos|z)$/, v: vistaCobros, nav: 'cobros', miga: 'Reportes / <b>Medios de cobro</b>' },   // las direcciones viejas llevan acá
+  { re: /^#\/mastercard$/, v: vistaMastercard, nav: 'mastercard', miga: 'Reportes / <b>Mastercard</b>' },
   { re: /^#\/local\/(.+)$/, v: vistaLocal, nav: 'inicio', miga: 'Reportes / <b>Local</b>' },
   { re: /^#\/config$/, v: vistaConfig, nav: 'config', miga: '<b>Configuración</b>', admin: true },
   { re: /^#\/guia$/, v: vistaGuia, nav: 'guia', miga: '<b>Guía de uso</b>' },
@@ -469,6 +471,7 @@ function shell(ruta) {
         ${esShares() ? `${it('productos', 'helado', 'Productos')}
         ${it('analisis', 'analisis', 'Análisis')}
         ${it('cobros', 'caja', 'Medios de cobro')}
+        ${S.region === 'AR' ? it('mastercard', 'regalo', 'Mastercard') : ''}
         ${it('clima', 'clima', 'Clima')}` : it('clima', 'clima', 'Clima')}
         ${esAdmin() ? `<div class="grp-t">Configuración</div>${it('config', 'gear', 'Configuración')}` : ''}
         <div class="grp-t">Ayuda</div>
@@ -490,7 +493,7 @@ function shell(ruta) {
       <a href="#/periodo" class="${a === 'periodo' ? 'activo' : ''}">${ICO.calendar}Comparar</a>
       ${esShares() ? `<a href="#/productos" class="${a === 'productos' ? 'activo' : ''}">${ICO.helado}Productos</a>
       <a href="#/cobros" class="${a === 'cobros' ? 'activo' : ''}">${ICO.caja}Cobros</a>
-      <a href="#" id="m-mas" class="${['meses', 'analisis', 'clima'].includes(a) ? 'activo' : ''}">${ICO.mas}Más</a>` : `<a href="#/meses" class="${a === 'meses' ? 'activo' : ''}">${ICO.chart}Mes a mes</a><a href="#/clima" class="${a === 'clima' ? 'activo' : ''}">${ICO.clima}Clima</a>`}
+      <a href="#" id="m-mas" class="${['meses', 'analisis', 'clima', 'mastercard'].includes(a) ? 'activo' : ''}">${ICO.mas}Más</a>` : `<a href="#/meses" class="${a === 'meses' ? 'activo' : ''}">${ICO.chart}Mes a mes</a><a href="#/clima" class="${a === 'clima' ? 'activo' : ''}">${ICO.clima}Clima</a>`}
     </nav>`;
 }
 
@@ -544,7 +547,7 @@ async function router() {
   $('#b-actualizar').onclick = actualizar;
   const mm = $('#m-mas');
   if (mm) mm.onclick = (e) => { e.preventDefault(); modal(`<h2 style="margin-bottom:12px">Más secciones</h2><div class="mas-lista">
-      <a href="#/analisis">${ICO.analisis}Análisis</a><a href="#/clima">${ICO.clima}Clima</a><a href="#/meses">${ICO.chart}Mes a mes</a>
+      <a href="#/analisis">${ICO.analisis}Análisis</a><a href="#/clima">${ICO.clima}Clima</a><a href="#/meses">${ICO.chart}Mes a mes</a>${S.region === 'AR' ? `<a href="#/mastercard">${ICO.regalo}Mastercard</a>` : ''}
       ${esAdmin() ? `<a href="#/config">${ICO.gear}Configuración</a>` : ''}<a href="#/guia">${ICO.libro}Guía de uso</a></div>`, { alMontar: (el, cerrar) => $$('a', el).forEach(x => x.addEventListener('click', () => cerrar())) }); };
   $('#b-tema').onclick = alternarTema;
   const bg = $('#buscar-global');
@@ -690,6 +693,7 @@ function rutasDe(region) {
   const pre = ['7', 'mesant', 'mes', 'ayer', 'sem', 'semant'];
   out.push([urlClimaDatos(region), 10], [urlMeses(region), 10]);
   if (R.shares) { ['productos', 'analisis'].forEach(v => out.push([q(v, presetRango('7', u)), 10])); out.push(['/api/cobros?region=' + region, 10]); }
+  if (region === 'AR') out.push(['/api/mastercard?region=AR', 10]);
   out.push([q('periodo', presetRango('mesant', u)), 10]);
   for (const p of [...pre, 'anio']) out.push([q('periodo', presetRango(p, u)), 60]);
   if (R.shares) for (const p of pre.slice(1)) ['productos', 'analisis'].forEach(v => out.push([q(v, presetRango(p, u)), 60]));
@@ -1699,6 +1703,89 @@ async function vistaCobros(el) {
   };
 }
 
+// ---- 2.3.0: ACUERDO CON MASTERCARD (solo Argentina) ----
+// Los regalos salen a $ 0,01 en la caja: acá se valorizan y se suman aparte de la venta. Los datos llegan del panel web de Shares (ver ventas-api).
+const MC_P = [{ k: 'c', n: 'Cuartos', c: '#93b45f' }, { k: 'k', n: 'Kilos', c: '#dd7389' }];
+async function vistaMastercard(el) {
+  if (S.region !== 'AR') { el.innerHTML = '<div class="encabezado"><div><h1>Mastercard</h1></div></div><div class="panel"><div class="vacio"><span class="grande">El acuerdo es de Argentina</span>Para verlo, elegí Argentina arriba a la derecha.</div></div>'; return; }
+  const E = S.mc || (S.mc = { mes: '', local: '', tipo: '', dia: null });
+  const r = await api('/api/mastercard?region=AR' + (E.mes ? '&mes=' + E.mes : '')), PR = [r.prods.C, r.prods.K], N = r.dias.length;
+  if (E.dia != null && E.dia >= N) E.dia = null;
+  if (E.local && !r.locales.some(l => l.local === E.local)) E.local = '';
+  const nomM = (k) => nomMesMay(k), sum = (a) => E.dia == null ? a.reduce((x, y) => x + y, 0) : a[E.dia] || 0;
+  const cuenta = (ls) => { const o = { v: 0, t: 0, tj: 0, c: 0, k: 0 }; for (const l of ls) for (const q in o) o[q] += sum(l[q]); o.mc = o.c * PR[0].valor + o.k * PR[1].valor; o.min = o.c * PR[0].minimo + o.k * PR[1].minimo; return o; };
+  const elegidos = () => r.locales.filter(l => (!E.local || l.local === E.local) && (!E.tipo || l.grupo === E.tipo));
+  const hayAlgo = r.locales.some(l => l.c.some(Boolean) || l.k.some(Boolean)), fd = (i) => fmtF(r.dias[i]);
+  const aviso = !r.estado.configurado ? 'Falta cargar en Cloudflare el acceso al panel de Shares para poder leer estos datos.'
+    : r.estado.error ? `La última lectura de Shares no se pudo hacer: ${r.estado.error}${hayAlgo ? ' Se muestra lo que ya estaba guardado.' : ''}`
+      : r.sin_leer.length ? `Se están leyendo los datos de Shares: ${r.sin_leer.length === 1 ? 'falta 1 día' : `faltan ${r.sin_leer.length} días`}.` : '';
+  const vacio = !hayAlgo && !!aviso;   // todavía no se leyó nada: no se muestran ceros como si fueran el resultado
+  el.innerHTML = `<div class="encabezado"><div><h1>Mastercard</h1><p>Regalos del acuerdo: 1/4 kg desde ${money(PR[0].minimo)} y 1 kg desde ${money(PR[1].minimo)} de compra. Cada cuarto se valoriza a ${money(PR[0].valor)} y cada kilo a ${money(PR[1].valor)}.</p></div><div class="acciones">${esAdmin() && r.estado.configurado && (r.estado.error || r.sin_leer.length) ? `<button class="btn" id="mc-leer">${ICO.refresh}Leer ahora</button>` : ''}${vacio ? '' : `<button class="btn" id="b-csv">${ICO.download}Bajar a Excel</button>`}</div></div>
+    ${vacio ? `<div class="panel"><div class="vacio"><span class="grande">Todavía no hay datos del acuerdo</span>${esc(aviso)}</div></div>` : `${aviso ? `<div class="mc-aviso" role="status">${esc(aviso)}</div>` : ''}
+    <div class="mc-filtros"><div class="mo-ord"><label for="mc-mes">Mes</label>${comboHtml('mc-mes', nomM(r.mes), 'Escribir un mes')}</div><div class="mo-ord"><label for="mc-local">Local</label>${comboHtml('mc-local', E.local, 'Todos los locales')}</div>
+      <div class="seg seg-f" id="mc-tipo">${TIPOS_LOC.map(([k, t]) => `<button type="button" data-t="${k}">${t}</button>`).join('')}</div><button type="button" class="sh-limpiar" id="mc-lim">${ICO.x}Limpiar filtros</button></div>
+    <section class="panel mc-hero"><div class="mc-cob"><p class="mc-per" id="mc-per"></p><h2>A cobrar a Mastercard</h2><strong id="mc-tot"></strong><div class="mc-prods" id="mc-prods"></div></div><dl class="mc-suma" id="mc-suma"></dl></section>
+    <section class="panel cb-loc"><div class="cl-tit con"><div><h2>Día por día</h2><p id="mc-sub"></p></div><div class="mc-ley">${MC_P.map(x => `<span><i style="background:${x.c}"></i>${x.n}</span>`).join('')}</div></div><div class="mm-des"><div class="mc-lz" id="mc-lz"></div></div></section>
+    <section class="panel cb-loc"><div class="cl-tit con"><div><h2>Por local</h2><p id="mc-tp"></p></div></div><div id="mc-tabla"></div></section>
+    <section class="panel cb-loc" id="mc-rev"></section>`}`;
+  const bl = $('#mc-leer', el); if (bl) bl.onclick = async () => { bl.disabled = true; toast('Leyendo Shares. La pantalla se completa sola.'); try { await api('/api/mastercard/leer', { method: 'POST' }); } catch (e) { toast(e.message, true); } marcarViejas(); if (location.hash === '#/mastercard') redibujoSuave(() => router()); };
+  if (vacio) return;
+  const lz = $('#mc-lz', el); let W = 0;
+  const arriba = () => {
+    const T = cuenta(elegidos()), quien = E.local || ({ Propios: 'Locales propios', Franquicias: 'Franquicias' }[E.tipo] || 'Todos los locales');
+    $('#mc-per', el).textContent = `${quien}, ${E.dia == null ? `del 1 al ${N} de ${MESES_L[+r.mes.slice(5) - 1].toLowerCase()}` : fmtF(r.dias[E.dia])}`;
+    $('#mc-tot', el).textContent = money(T.mc);
+    $('#mc-prods', el).innerHTML = MC_P.map((x, i) => `<div><i style="background:${x.c}"></i><span>${num(T[x.k])} ${x.n.toLowerCase()}</span><b>${money(T[x.k] * PR[i].valor)}</b></div>`).join('');
+    $('#mc-suma', el).innerHTML = `<div><dt>Venta de los locales</dt><dd>${money(T.v)}</dd></div><div><dt>Mastercard</dt><dd>${money(T.mc)}</dd></div><div class="tot"><dt>Venta con Mastercard</dt><dd>${money(T.v + T.mc)}</dd></div><p>${T.v ? `El acuerdo suma ${pct1(T.mc / T.v * 100)} a la venta.` : 'Sin ventas en este período.'}</p>`;
+    $('#mc-lim', el).disabled = !(E.local || E.tipo || E.dia != null || E.mes);
+    $$('#mc-tipo button', el).forEach(b => b.classList.toggle('on', b.dataset.t === E.tipo));
+  };
+  const barras = () => {
+    if (!W) return; const H = 230, base = H - 26, ls = elegidos(), izq = 64, an = (W - izq) / N;
+    const D = r.dias.map((_, i) => MC_P.map((x, q) => ls.reduce((a, l) => a + l[x.k][i], 0) * PR[q].valor)), mx = Math.max(1, ...D.map(x => x[0] + x[1])), y = (v) => base - v / mx * (base - 16), q = Math.min(4, an * 0.12), b = Math.min(38, an - 2 * q);
+    lz.innerHTML = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="group" aria-label="Importe a cobrar a Mastercard por día">${[0, .5, 1].map(f => `<path class="g-grid" d="M${izq} ${y(mx * f).toFixed(1)}H${W}"/><text class="g-eje" x="${izq - 8}" y="${(y(mx * f) + 4).toFixed(1)}" text-anchor="end">${f && mx > 1 ? moneyCorto(mx * f) : f ? '' : '$ 0'}</text>`).join('')}
+      ${D.map(([c, k], i) => { const x = izq + an * i + (an - b) / 2, yc = y(c), yk = y(c + k); return `<g class="mc-dia ${E.dia == null || E.dia === i ? '' : 'no'}" data-i="${i}" tabindex="0" role="button" aria-pressed="${E.dia === i}" aria-label="${fd(i)}: ${money(c + k)}"><rect class="fdo" x="${(izq + an * i).toFixed(1)}" y="0" width="${an.toFixed(1)}" height="${H}"/>${c ? `<rect x="${x.toFixed(1)}" y="${yc.toFixed(1)}" width="${b.toFixed(1)}" height="${(base - yc).toFixed(1)}" fill="${MC_P[0].c}"/>` : ''}${k ? `<rect x="${x.toFixed(1)}" y="${yk.toFixed(1)}" width="${b.toFixed(1)}" height="${Math.max(1, yc - yk - (c ? 2 : 0)).toFixed(1)}" fill="${MC_P[1].c}"/>` : ''}<text class="g-eje" x="${(izq + an * (i + .5)).toFixed(1)}" y="${H - 7}" text-anchor="middle">${+r.dias[i].slice(8)}</text></g>`; }).join('')}</svg>`;
+  };
+  const detalleDia = (i) => { if (i == null) { $('#mc-sub', el).textContent = 'Importe a cobrar por día. Tocá un día para ver solo ese día en toda la pantalla.'; return; }
+    const ls = elegidos(), c = ls.reduce((a, l) => a + l.c[i], 0), k = ls.reduce((a, l) => a + l.k[i], 0); $('#mc-sub', el).textContent = `${fd(i)}: ${num(c)} cuartos y ${num(k)} kilos, ${money(c * PR[0].valor + k * PR[1].valor)}.`; };
+  const tabla = () => {
+    const xs = elegidos().map(l => ({ n: l.local, ...cuenta([l]) })).sort((a, b) => b.mc - a.mc || b.v - a.v), T = cuenta(elegidos()), con = xs.filter(x => x.mc > 0).length;
+    $('#mc-tp', el).textContent = E.local ? (con ? 'El local entregó regalos en este período.' : 'El local no entregó regalos en este período.') : `${num(con)} de ${num(xs.length)} locales entregaron regalos.`;
+    const f = (x, t) => `<${t} class="num">${num(x.c)}</${t}><${t} class="num">${num(x.k)}</${t}><${t} class="num">${money(x.mc)}</${t}><${t} class="num">${money(x.v)}</${t}><${t} class="num">${money(x.v + x.mc)}</${t}><${t} class="num">${x.v ? pct1(x.mc / x.v * 100) : '—'}</${t}>`;
+    const c = $('#mc-tabla', el), q = $('.tl-buscar input', c)?.value || '';
+    c.innerHTML = `<div class="tabla-wrap tabla-mm"><table class="t-locales t-sh"><thead><tr><th class="fija">Local</th><th class="num">Cuartos</th><th class="num">Kilos</th><th class="num">Mastercard</th><th class="num">Venta</th><th class="num">Total</th><th class="num">Suma</th></tr></thead><tbody>${xs.map(x => `<tr class="click" data-local="${esc(x.n)}" data-ir="${esc(x.n)}"><td class="fija"><b>${esc(x.n)}</b></td>${f(x, 'td')}</tr>`).join('')}</tbody><tfoot><tr class="tot"><td class="fija">Total</td>${f(T, 'td')}</tr></tfoot></table></div>`;
+    prepararTablasLargas(c); const n = $('.tl-buscar input', c); if (q && n) { n.value = q; n.dispatchEvent(new Event('input', { bubbles: true })); } filtrarLocales();
+  };
+  // Controles antes de reclamarle el importe a Mastercard
+  const raros = () => { const out = []; for (const l of elegidos()) r.dias.forEach((f, i) => { if (E.dia != null && E.dia !== i) return; const min = l.c[i] * PR[0].minimo + l.k[i] * PR[1].minimo; if (l.tj[i] > 0 && min > l.tj[i]) out.push({ local: l.local, f, c: l.c[i], k: l.k[i], min, tj: l.tj[i] }); }); return out.sort((a, b) => b.min / b.tj - a.min / a.tj); };
+  const caros = () => r.precio_lista.filter(x => elegidos().some(l => l.local === x.local) && (E.dia == null || r.dias[E.dia] === x.fecha));
+  const revisar = () => {
+    const xs = raros(), cs = caros();
+    $('#mc-rev', el).innerHTML = `<div class="cl-tit con"><div><h2>Para revisar antes de cobrar</h2><p>${xs.length ? `En ${xs.length === 1 ? 'este caso' : `estos ${num(xs.length)} casos`} las compras mínimas para dar esos regalos superan todo lo que el local cobró ese día con tarjeta, QR y Mercado Pago. Pueden ser regalos mal cargados en la caja.` : 'Ningún local entregó más regalos de los que permite lo que cobró con tarjeta, QR y Mercado Pago.'}</p></div></div>
+      ${xs.length ? `<div class="tabla-wrap tabla-mm"><table class="t-locales t-sh"><thead><tr><th class="fija">Local</th><th>Día</th><th class="num">Cuartos</th><th class="num">Kilos</th><th class="num">Compra mínima</th><th class="num">Cobrado</th></tr></thead><tbody>${xs.map(x => `<tr data-local="${esc(x.local)}"><td class="fija"><b>${esc(x.local)}</b></td><td>${fmtF(x.f)}</td><td class="num">${num(x.c)}</td><td class="num">${num(x.k)}</td><td class="num">${money(x.min)}</td><td class="num">${money(x.tj)}</td></tr>`).join('')}</tbody></table></div>` : ''}
+      ${cs.length ? `<p class="mc-caros">${cs.map(x => `${esc(x.local)}, ${fmtF(x.fecha)}: ${x.cantidad === 1 ? 'una unidad salió' : `${num(x.cantidad)} unidades salieron`} a precio real en la caja. ${x.cantidad === 1 ? 'Ya está' : 'Ya están'} en la venta y ${x.cantidad === 1 ? 'figura' : 'figuran'} también en Mastercard.`).join('<br>')}</p>` : ''}`;
+    prepararTablasLargas($('#mc-rev', el)); filtrarLocales();
+  };
+  const todo = () => { arriba(); barras(); detalleDia(E.dia); tabla(); revisar(); };
+  alAncho(lz, (w) => { W = w; barras(); });
+  todo(); const des = lz.parentElement; des.scrollLeft = des.scrollWidth;
+  const elegirDia = (g) => { E.dia = E.dia === +g.dataset.i ? null : +g.dataset.i; const i = g.dataset.i; todo(); $(`.mc-dia[data-i="${i}"]`, lz)?.focus({ preventScroll: true }); };
+  lz.onclick = (e) => { const g = e.target.closest('.mc-dia'); if (g) elegirDia(g); };
+  lz.onkeydown = (e) => { const g = e.target.closest('.mc-dia'); if (g && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); elegirDia(g); } };
+  lz.onpointerover = (e) => { const g = e.target.closest('.mc-dia'); if (g && e.pointerType === 'mouse') detalleDia(+g.dataset.i); };
+  lz.onpointerleave = () => detalleDia(E.dia);
+  $('#mc-tipo', el).onclick = (e) => { const b = e.target.closest('[data-t]'); if (!b || b.dataset.t === E.tipo) return; E.tipo = b.dataset.t; if (E.local && E.tipo && r.locales.find(l => l.local === E.local)?.grupo !== E.tipo) { E.local = ''; $('#mc-local', el).value = ''; } todo(); };
+  conectarCombo($('#mc-local', el), $('#mc-local-l', el), { valor: () => E.local, opciones: () => r.locales, todos: true, elegir: (v) => { E.local = v; if (v) E.tipo = ''; todo(); } });
+  conectarCombo($('#mc-mes', el), $('#mc-mes-l', el), { valor: () => nomM(r.mes), opciones: () => [...r.meses].reverse().map(k => ({ local: nomM(k), grupo: '' })), elegir: (v) => { const k = r.meses.find(x => nomM(x) === v); E.mes = k === r.meses[r.meses.length - 1] ? '' : k; E.dia = null; router(); } });
+  $('#mc-lim', el).onclick = () => { const otro = !!E.mes; S.mc = null; if (otro) return router(); Object.assign(E, { local: '', tipo: '', dia: null }); S.mc = E; $('#mc-local', el).value = ''; todo(); };
+  $('#b-csv', el).onclick = () => {
+    const ls = elegidos(), fila = (x) => [num0(x.c), num0(x.k), csvNum(x.c * PR[0].valor), csvNum(x.k * PR[1].valor), csvNum(x.mc), csvNum(x.v), csvNum(x.v + x.mc)], enc = ['Cuartos', 'Kilos', 'Importe cuartos', 'Importe kilos', 'A cobrar a Mastercard', 'Venta', 'Venta con Mastercard'], ds = E.dia == null ? r.dias.map((_, i) => i) : [E.dia];
+    bajarCSV([[`Acuerdo con Mastercard, ${E.dia == null ? nomM(r.mes) : fmtF(r.dias[E.dia])}`], [`Valor por cuarto ${money(PR[0].valor)}, por kilo ${money(PR[1].valor)}`], [], ['Por local'], ['Local', ...enc], ...ls.map(l => ({ n: l.local, ...cuenta([l]) })).sort((a, b) => b.mc - a.mc).map(x => [x.n, ...fila(x)]), ['Total', ...fila(cuenta(ls))], [],
+      ['Por día y local'], ['Fecha', 'Local', ...enc, 'Compra mínima necesaria', 'Cobrado con tarjeta, QR y Mercado Pago'], ...ds.flatMap(i => ls.filter(l => l.c[i] || l.k[i]).map(l => { const x = { c: l.c[i], k: l.k[i], v: l.v[i] }; x.mc = x.c * PR[0].valor + x.k * PR[1].valor; return [fmtF(r.dias[i]), l.local, ...fila(x), csvNum(x.c * PR[0].minimo + x.k * PR[1].minimo), csvNum(l.tj[i])]; }))], `mastercard-${E.dia == null ? r.mes : r.dias[E.dia]}.csv`);
+  };
+}
+const num0 = (v) => String(Math.round(v || 0));
+
 // ---- GASTOS E INGRESOS ----
 
 // ---- INFORMES Z ----
@@ -2377,6 +2464,7 @@ async function vistaGuia(el) {
       <p><b>Mes a mes.</b> Venta, tickets y ticket promedio de los últimos 24 meses. <b>Evolución</b> separa los locales de siempre de los que fueron abriendo y muestra todos los locales, mes por mes. <b>Carrera</b> es el ranking de locales de cada mes.</p>
       <p><b>Productos y Análisis.</b> Salen de Shares (todas las regiones menos Estados Unidos): qué se vende, cuánto y dónde. Arriba se elige el período y si mirar propios, franquicias o todos.</p>
       <p><b>Medios de cobro.</b> Qué parte de la venta entró con cada medio, en los últimos 24 meses y en cada local. Cuanto más grande la bocha, más pesa ese medio.</p>
+      <p><b>Mastercard.</b> Los cuartos y kilos de regalo del acuerdo con Mastercard, por local y por día, con lo que corresponde cobrarle. En la caja salen a un centavo: por eso ese importe se muestra aparte y no se suma en las demás pantallas. Se actualiza cuatro veces por día, con las ventas hasta el día anterior.</p>
       <p><b>Clima.</b> Cuánto cambia la venta en los días de lluvia o de calor, contra un día habitual de cada local. Usa el clima medido en la estación más cercana. El pronóstico de los próximos días se muestra aparte.</p>
       <p><b>Región.</b> Arriba a la derecha elegís la región (según las sociedades que tengas en el portal). Cada región en su moneda: nunca se mezclan.</p>
     </div><div class="panel panel-pad guia-txt">
