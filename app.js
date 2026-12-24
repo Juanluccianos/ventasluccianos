@@ -269,7 +269,7 @@ const ICO = {
   analisis: svgI('<path d="M3 3v18h18"/><path d="m7 14 4-4 3 3 5-6"/>'),
   clima: svgI('<path d="M7 15.5a4 4 0 0 1-.5-7.97A5.5 5.5 0 0 1 17 9a3.3 3.3 0 0 1 .5 6.5"/><path d="M9 18v2M12.5 16v4M16 18v2"/>'),
   helado: svgI('<path d="M7 10a5 5 0 0 1 10 0"/><path d="M6.5 10h11L12 21z"/>'),
-  mastercard: '<img class="i ic-mc" src="mastercard-icono.png" alt="">',
+  mastercard: '<i class="ic-mc" aria-hidden="true"></i>',
   caja: svgI('<rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18M7 15h3"/>'),
   recibo: svgI('<path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6"/>'),
   zeta: svgI('<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M9 8h6l-6 8h6"/>'),
@@ -1736,8 +1736,8 @@ async function vistaMastercard(el) {
     ${vacio ? `<div class="panel"><div class="vacio"><span class="grande">Todavía no hay datos del acuerdo</span>${esc(aviso)}</div></div>` : `${aviso ? `<div class="mc-aviso" role="status">${esc(aviso)}</div>` : ''}
     <div class="mc-filtros"><div class="mo-ord"><label for="mc-mes">Mes</label>${comboHtml('mc-mes', nomM(r.mes), 'Escribir un mes')}</div><div class="mo-ord"><label for="mc-local">Local</label>${comboHtml('mc-local', E.local, 'Todos los locales')}</div>
       <div class="seg seg-f" id="mc-tipo">${TIPOS_LOC.map(([k, t]) => `<button type="button" data-t="${k}">${t}</button>`).join('')}</div><button type="button" class="sh-limpiar" id="mc-lim">${ICO.x}Limpiar filtros</button></div>
-    <section class="panel mc-hero"><div class="mc-cob"><div class="mc-marcas"><img class="mc-lu" src="logo-negro.png" alt="Lucciano's"><span aria-hidden="true">+</span><img class="mc-logo" src="mastercard.png" alt="Mastercard"></div><p class="mc-per" id="mc-per"></p><h2>Venta que paga Mastercard</h2><strong id="mc-tot"></strong></div><div class="mc-hel" id="mc-hel"></div></section>
-    <section class="panel mc-ec"><div class="mc-ec-t"><h2>Venta con Mastercard sumado</h2><p id="mc-rep"></p></div><dl id="mc-suma"></dl><div class="mc-barra" id="mc-barra" aria-hidden="true"><i></i><i></i></div></section>
+    <section class="panel mc-pan"><div class="mc-hero"><img class="mc-logo" src="mastercard.png" alt="Mastercard"><div class="mc-cob"><p class="mc-per" id="mc-per"></p><strong id="mc-tot"></strong><p class="mc-rep" id="mc-rep"></p></div><div class="mc-hel" id="mc-hel"></div></div>
+      <dl id="mc-suma"></dl><div class="mc-barra" id="mc-barra" aria-hidden="true"><i></i><i></i></div></section>
     <section class="panel cb-loc"><div class="cl-tit con"><div><h2>Día por día</h2><p id="mc-sub"></p></div><div class="mc-ley">${MC_P.map(x => `<span><i style="background:${x.c}"></i>${x.n}</span>`).join('')}</div></div><div class="mm-des"><div class="mc-lz" id="mc-lz"></div></div></section>
     <section class="panel cb-loc"><div class="cl-tit con"><div><h2>Por local</h2><p id="mc-tp"></p></div></div><div id="mc-tabla"></div></section>
     ${esAdmin() ? '<section class="panel cb-loc" id="mc-rev"></section>' : ''}`}`;
@@ -1749,8 +1749,8 @@ async function vistaMastercard(el) {
     $('#mc-per', el).textContent = `${quien}, ${E.dia == null ? `del 1 al ${N} de ${MESES_L[+r.mes.slice(5) - 1].toLowerCase()}` : fmtF(r.dias[E.dia])}`;
     $('#mc-tot', el).textContent = money(T.mc);
     $('#mc-hel', el).innerHTML = MC_P.map((x, i) => `<figure>${poteTelgopor(x.c, x.o)}<figcaption><b>${num(T[x.k])}</b><span>${i ? 'kilos' : 'cuartos'}</span><strong>${money(T[x.k] * PR[i].valor)}</strong></figcaption></figure>`).join('');
-    $('#mc-suma', el).innerHTML = `<div><dt>Venta de los locales</dt><dd>${money(T.v)}</dd></div><span aria-hidden="true">+</span><div class="mc"><dt>Mastercard</dt><dd>${money(T.mc)}</dd></div><span aria-hidden="true">=</span><div class="tot"><dt>Total</dt><dd>${money(T.v + T.mc)}</dd></div>`;
-    const pc = T.v + T.mc ? T.mc / (T.v + T.mc) * 100 : 0; $('#mc-rep', el).innerHTML = `Mastercard representa el <b>${pct1(pc)}</b> del total.`; $('#mc-barra', el).lastElementChild.style.flexBasis = pc + '%';
+    $('#mc-suma', el).innerHTML = `<div><dt>Venta de los locales</dt><dd>${money(T.v)}</dd></div><span aria-hidden="true">+</span><div class="mc"><dt>Regalos del acuerdo</dt><dd>${money(T.mc)}</dd></div><span aria-hidden="true">=</span><div class="tot"><dt>Total</dt><dd>${money(T.v + T.mc)}</dd></div>`;
+    const pc = T.v + T.mc ? T.mc / (T.v + T.mc) * 100 : 0; $('#mc-rep', el).innerHTML = `<b>${pct1(pc)}</b> de la venta total`; $('#mc-barra', el).lastElementChild.style.flexBasis = pc + '%';
     $('#mc-lim', el).disabled = !(E.local || E.tipo || E.dia != null || E.mes);
     $$('#mc-tipo button', el).forEach(b => b.classList.toggle('on', b.dataset.t === E.tipo));
   };
@@ -1760,14 +1760,14 @@ async function vistaMastercard(el) {
     lz.innerHTML = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="group" aria-label="Importe a cobrar a Mastercard por día">${[0, .5, 1].map(f => `<path class="g-grid" d="M${izq} ${y(mx * f).toFixed(1)}H${W}"/><text class="g-eje" x="${izq - 8}" y="${(y(mx * f) + 4).toFixed(1)}" text-anchor="end">${f && mx > 1 ? moneyCorto(mx * f) : f ? '' : '$ 0'}</text>`).join('')}
       ${D.map(([c, k], i) => { const x = izq + an * i + (an - b) / 2, yc = y(c), yk = y(c + k); return `<g class="mc-dia ${E.dia == null || E.dia === i ? '' : 'no'}" data-i="${i}" tabindex="0" role="button" aria-pressed="${E.dia === i}" aria-label="${fd(i)}: ${money(c + k)}"><rect class="fdo" x="${(izq + an * i).toFixed(1)}" y="0" width="${an.toFixed(1)}" height="${H}"/>${c ? `<rect x="${x.toFixed(1)}" y="${yc.toFixed(1)}" width="${b.toFixed(1)}" height="${(base - yc).toFixed(1)}" fill="${MC_P[0].c}"/>` : ''}${k ? `<rect x="${x.toFixed(1)}" y="${yk.toFixed(1)}" width="${b.toFixed(1)}" height="${Math.max(1, yc - yk - (c ? 2 : 0)).toFixed(1)}" fill="${MC_P[1].c}"/>` : ''}<text class="g-eje" x="${(izq + an * (i + .5)).toFixed(1)}" y="${H - 7}" text-anchor="middle">${+r.dias[i].slice(8)}</text></g>`; }).join('')}</svg>`;
   };
-  const detalleDia = (i) => { if (i == null) { $('#mc-sub', el).textContent = 'Lo que paga Mastercard por día. Tocá un día para ver solo ese día en toda la pantalla.'; return; }
+  const detalleDia = (i) => { if (i == null) { $('#mc-sub', el).textContent = 'Importe de los regalos por día. Tocá un día para ver solo ese día en toda la pantalla.'; return; }
     const ls = elegidos(), c = ls.reduce((a, l) => a + l.c[i], 0), k = ls.reduce((a, l) => a + l.k[i], 0); $('#mc-sub', el).textContent = `${fd(i)}: ${num(c)} cuartos y ${num(k)} kilos, ${money(c * PR[0].valor + k * PR[1].valor)}.`; };
   const tabla = () => {
     const xs = elegidos().map(l => ({ n: l.local, ...cuenta([l]) })).sort((a, b) => b.mc - a.mc || b.v - a.v), T = cuenta(elegidos()), mV = Math.max(1, ...xs.map(x => x.v)), mM = Math.max(1, ...xs.map(x => x.mc)), con = xs.filter(x => x.mc > 0).length;
     $('#mc-tp', el).textContent = E.local ? (con ? 'El local entregó regalos en este período.' : 'El local no entregó regalos en este período.') : `${num(con)} de ${num(xs.length)} locales entregaron regalos.`;
     const f = (x, b) => `<td class="num">${b ? `<i class="mc-b v"><i style="width:${x.v / mV * 100}%"></i></i>` : ''}${money(x.v)}</td><td class="num">${num(x.c)}</td><td class="num">${num(x.k)}</td><td class="num">${b ? `<i class="mc-b"><i style="width:${x.c * PR[0].valor / mM * 100}%;background:${MC_P[0].c}"></i><i style="width:${x.k * PR[1].valor / mM * 100}%;background:${MC_P[1].c}"></i></i>` : ''}${money(x.mc)}</td><td class="num mc-t">${money(x.v + x.mc)}</td><td class="num">${x.v ? pct1(x.mc / (x.v + x.mc) * 100) : '—'}</td>`;
     const c = $('#mc-tabla', el), q = $('.tl-buscar input', c)?.value || '';
-    c.innerHTML = `<div class="tabla-wrap tabla-mm"><table class="t-locales t-sh"><thead><tr><th class="fija">Local</th><th class="num">Venta</th><th class="num">Cuartos</th><th class="num">Kilos</th><th class="num">Mastercard</th><th class="num">Total sumado</th><th class="num">%</th></tr></thead><tbody>${xs.map(x => `<tr class="click" data-local="${esc(x.n)}" data-ir="${esc(x.n)}"><td class="fija"><b>${esc(x.n)}</b></td>${f(x, 1)}</tr>`).join('')}</tbody><tfoot><tr class="tot"><td class="fija">Total</td>${f(T, 0)}</tr></tfoot></table></div>`;
+    c.innerHTML = `<div class="tabla-wrap tabla-mm"><table class="t-locales t-sh"><thead><tr><th class="fija">Local</th><th class="num">Venta</th><th class="num">Cuartos</th><th class="num">Kilos</th><th class="num">Regalos</th><th class="num">Total</th><th class="num">%</th></tr></thead><tbody>${xs.map(x => `<tr class="click" data-local="${esc(x.n)}" data-ir="${esc(x.n)}"><td class="fija"><b>${esc(x.n)}</b></td>${f(x, 1)}</tr>`).join('')}</tbody><tfoot><tr class="tot"><td class="fija">Total</td>${f(T, 0)}</tr></tfoot></table></div>`;
     prepararTablasLargas(c); const n = $('.tl-buscar input', c); if (q && n) { n.value = q; n.dispatchEvent(new Event('input', { bubbles: true })); } filtrarLocales();
   };
   // Controles antes de reclamarle el importe a Mastercard
@@ -1778,7 +1778,7 @@ async function vistaMastercard(el) {
     const xs = raros(), cs = caros();
     $('#mc-rev', el).innerHTML = `<div class="cl-tit con"><div><h2>Para revisar antes de cobrar</h2><p>${xs.length ? `En ${xs.length === 1 ? 'este caso' : `estos ${num(xs.length)} casos`} las compras mínimas para dar esos regalos superan todo lo que el local cobró ese día con tarjeta, QR y Mercado Pago. Pueden ser regalos mal cargados en la caja.` : 'Ningún local entregó más regalos de los que permite lo que cobró con tarjeta, QR y Mercado Pago.'}</p></div></div>
       ${xs.length ? `<div class="tabla-wrap tabla-mm"><table class="t-locales t-sh"><thead><tr><th class="fija">Local</th><th>Día</th><th class="num">Cuartos</th><th class="num">Kilos</th><th class="num">Compra mínima</th><th class="num">Cobrado</th></tr></thead><tbody>${xs.map(x => `<tr data-local="${esc(x.local)}"><td class="fija"><b>${esc(x.local)}</b></td><td>${fmtF(x.f)}</td><td class="num">${num(x.c)}</td><td class="num">${num(x.k)}</td><td class="num">${money(x.min)}</td><td class="num">${money(x.tj)}</td></tr>`).join('')}</tbody></table></div>` : ''}
-      ${cs.length ? `<p class="mc-caros">${cs.map(x => `${esc(x.local)}, ${fmtF(x.fecha)}: ${x.cantidad === 1 ? 'una unidad salió' : `${num(x.cantidad)} unidades salieron`} a precio real en la caja. ${x.cantidad === 1 ? 'Ya está' : 'Ya están'} en la venta y ${x.cantidad === 1 ? 'figura' : 'figuran'} también en Mastercard.`).join('<br>')}</p>` : ''}`;
+      ${cs.length ? `<p class="mc-caros">${cs.map(x => `${esc(x.local)}, ${fmtF(x.fecha)}: ${x.cantidad === 1 ? 'una unidad salió' : `${num(x.cantidad)} unidades salieron`} a precio real en la caja. ${x.cantidad === 1 ? 'Ya está' : 'Ya están'} en la venta y ${x.cantidad === 1 ? 'figura' : 'figuran'} también en los regalos.`).join('<br>')}</p>` : ''}`;
     prepararTablasLargas($('#mc-rev', el)); filtrarLocales();
   };
   const todo = () => { arriba(); barras(); detalleDia(E.dia); tabla(); revisar(); };
