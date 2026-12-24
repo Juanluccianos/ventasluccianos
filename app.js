@@ -269,7 +269,7 @@ const ICO = {
   analisis: svgI('<path d="M3 3v18h18"/><path d="m7 14 4-4 3 3 5-6"/>'),
   clima: svgI('<path d="M7 15.5a4 4 0 0 1-.5-7.97A5.5 5.5 0 0 1 17 9a3.3 3.3 0 0 1 .5 6.5"/><path d="M9 18v2M12.5 16v4M16 18v2"/>'),
   helado: svgI('<path d="M7 10a5 5 0 0 1 10 0"/><path d="M6.5 10h11L12 21z"/>'),
-  regalo: svgI('<rect x="4" y="11" width="16" height="9" rx="1.500"/><path d="M3 7.500h18V11H3zM12 7.500V20M12 7.500C10.500 3.500 6.500 3.500 7 6c.200 1.100 2 1.500 5 1.500ZM12 7.500c1.500-4 5.500-4 5-1.500-.200 1.100-2 1.500-5 1.500Z"/>'),
+  mastercard: '<img class="i ic-mc" src="mastercard-icono.png" alt="">',
   caja: svgI('<rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18M7 15h3"/>'),
   recibo: svgI('<path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6"/>'),
   zeta: svgI('<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M9 8h6l-6 8h6"/>'),
@@ -471,7 +471,7 @@ function shell(ruta) {
         ${esShares() ? `${it('productos', 'helado', 'Productos')}
         ${it('analisis', 'analisis', 'Análisis')}
         ${it('cobros', 'caja', 'Medios de cobro')}
-        ${S.region === 'AR' ? it('mastercard', 'regalo', 'Mastercard') : ''}
+        ${S.region === 'AR' ? it('mastercard', 'mastercard', 'Mastercard') : ''}
         ${it('clima', 'clima', 'Clima')}` : it('clima', 'clima', 'Clima')}
         ${esAdmin() ? `<div class="grp-t">Configuración</div>${it('config', 'gear', 'Configuración')}` : ''}
         <div class="grp-t">Ayuda</div>
@@ -547,7 +547,7 @@ async function router() {
   $('#b-actualizar').onclick = actualizar;
   const mm = $('#m-mas');
   if (mm) mm.onclick = (e) => { e.preventDefault(); modal(`<h2 style="margin-bottom:12px">Más secciones</h2><div class="mas-lista">
-      <a href="#/analisis">${ICO.analisis}Análisis</a><a href="#/clima">${ICO.clima}Clima</a><a href="#/meses">${ICO.chart}Mes a mes</a>${S.region === 'AR' ? `<a href="#/mastercard">${ICO.regalo}Mastercard</a>` : ''}
+      <a href="#/analisis">${ICO.analisis}Análisis</a><a href="#/clima">${ICO.clima}Clima</a><a href="#/meses">${ICO.chart}Mes a mes</a>${S.region === 'AR' ? `<a href="#/mastercard">${ICO.mastercard}Mastercard</a>` : ''}
       ${esAdmin() ? `<a href="#/config">${ICO.gear}Configuración</a>` : ''}<a href="#/guia">${ICO.libro}Guía de uso</a></div>`, { alMontar: (el, cerrar) => $$('a', el).forEach(x => x.addEventListener('click', () => cerrar())) }); };
   $('#b-tema').onclick = alternarTema;
   const bg = $('#buscar-global');
@@ -1595,7 +1595,7 @@ const COBROS = [
 const COBROS_AR = [{ ...COBROS[0], ks: ['tarjeta', 'mercado_pago'], l2: ['Tarjeta, QR y', 'Mercado Pago'], n: 'Tarjeta, QR y Mercado Pago', f: 'con tarjeta, QR o Mercado Pago' }, COBROS[1], COBROS[2], COBROS[4]];
 let conoN = 0;
 // Un helado en un recuadro de W x H. partes: [{ p: 0..100, c, o, t }], de abajo hacia arriba. El alto total es siempre el mismo.
-function heladoSvg(partes, { W = 300, H = 430, detalle = true, sel = null, cls = '', etiqueta = '', pct = true } = {}) {
+function heladoSvg(partes, { W = 300, H = 430, detalle = true, sel = null, cls = '', etiqueta = '' } = {}) {
   const ps = partes.map((x, i) => ({ ...x, i })).filter(x => x.p > 0.4), id = 'hl' + (++conoN), alCono = H * 0.36, arriba = H * 0.02;
   const R0 = ps.map(x => Math.sqrt(x.p)), paso = 0.7;
   // alto de la pila en unidades de radio: base hundida en el cono + separación entre bochas + punta
@@ -1614,7 +1614,7 @@ function heladoSvg(partes, { W = 300, H = 430, detalle = true, sel = null, cls =
     s += `<circle cx="${cx}" cy="${b.y.toFixed(1)}" r="${b.r.toFixed(1)}" fill="${b.c}"/>`;
     if (detalle && b.r > 9) { for (let j = 0; j < n; j++) { const u = (j + 0.5) / n * 2 - 1; s += `<circle cx="${(cx + u * b.r * 0.92).toFixed(1)}" cy="${(b.y + b.r * (0.34 + 0.16 * (1 - u * u))).toFixed(1)}" r="${(rr * 0.92).toFixed(1)}" fill="${b.c}"/>`; }
       s += `<ellipse cx="${(cx - b.r * 0.42).toFixed(1)}" cy="${(b.y - b.r * 0.5).toFixed(1)}" rx="${(b.r * 0.24).toFixed(1)}" ry="${(b.r * 0.13).toFixed(1)}" fill="#fff" opacity=".45" transform="rotate(-35 ${(cx - b.r * 0.42).toFixed(1)} ${(b.y - b.r * 0.5).toFixed(1)})"/>`;
-      const fs = Math.min(30, b.r * 0.62); if (pct && fs >= 11) s += `<text x="${cx}" y="${(b.y + fs * 0.42).toFixed(1)}" text-anchor="middle" font-size="${fs.toFixed(1)}" fill="${b.t}">${Math.round(b.p)}%</text>`; }
+      const fs = Math.min(30, b.r * 0.62); if (fs >= 11) s += `<text x="${cx}" y="${(b.y + fs * 0.42).toFixed(1)}" text-anchor="middle" font-size="${fs.toFixed(1)}" fill="${b.t}">${Math.round(b.p)}%</text>`; }
     s += '</g>';
   }
   return `<svg class="helado ${cls}" viewBox="0 0 ${W} ${H}" ${etiqueta ? `role="img" aria-label="${esc(etiqueta)}"` : 'aria-hidden="true"'}>${s}</svg>`;
@@ -1706,6 +1706,18 @@ async function vistaCobros(el) {
 // ---- 2.3.0: ACUERDO CON MASTERCARD (solo Argentina) ----
 // Los regalos salen a $ 0,01 en la caja: acá se valorizan y se suman aparte de la venta. Los datos llegan del panel web de Shares (ver ventas-api).
 const MC_P = [{ k: 'c', n: 'Cuartos', c: '#93b45f', o: '#7b9c49' }, { k: 'k', n: 'Kilos', c: '#dd7389', o: '#c65a71' }];
+// Pote de telgopor de heladería, bajo y ancho (el de 1 kg mide 17,5 x 11,5 cm), destapado y con el helado asomando
+function poteTelgopor(c, o) {
+  const id = 'pt' + (++conoN), bolitas = Array.from({ length: 330 }, (_, i) => { const az = (n) => { const v = Math.sin(i * 12.9898 + n * 78.233) * 43758.5453; return v - Math.floor(v); }; return `<circle cx="${(22 + az(1) * 196).toFixed(1)}" cy="${(116 + az(2) * 104).toFixed(1)}" r="${(2.4 + az(3) * 2.6).toFixed(1)}"/>`; }).join('');
+  const cuerpo = 'M20 104L33 200C36 226 204 226 207 200L220 104C200 132 40 132 20 104Z';
+  return `<svg class="helado pote-t" viewBox="0 0 240 226" aria-hidden="true"><defs><linearGradient id="${id}"><stop offset="0" stop-color="#dcdad5"/><stop offset=".22" stop-color="#f7f6f3"/><stop offset=".55" stop-color="#ffffff"/><stop offset="1" stop-color="#d3d0ca"/></linearGradient><clipPath id="${id}c"><path d="${cuerpo}"/></clipPath></defs>
+    <ellipse cx="120" cy="92" rx="112" ry="31" fill="#f1efeb" stroke="#bdb8af" stroke-width="1.5"/><ellipse cx="120" cy="91" rx="93" ry="23" fill="#d6d2ca"/>
+    <path d="M28 94C22 66 44 50 66 54C68 26 108 8 132 24C158 12 190 34 184 56C208 52 220 72 212 94C200 118 40 118 28 94Z" fill="${c}"/>
+    <path d="M66 54C78 48 96 52 102 64M132 24C118 28 110 40 114 52M184 56C172 48 152 52 146 66M44 84C64 74 88 78 102 90M128 88C146 74 178 74 198 86M92 40C100 32 112 30 118 34" fill="none" stroke="${o}" stroke-width="4.5" stroke-linecap="round"/>
+    <path d="M52 68C56 62 62 61 66 62M138 32C146 29 154 31 158 35M172 64C180 61 188 62 192 66" fill="none" stroke="#fff" stroke-opacity=".55" stroke-width="4.5" stroke-linecap="round"/>
+    <path d="${cuerpo}" fill="url(#${id})" stroke="#bdb8af" stroke-width="1.5"/><g clip-path="url(#${id}c)" fill="none" stroke="#c4c0b8" stroke-width=".7" opacity=".6">${bolitas}</g>
+    <path d="M8 92C8 132 232 132 232 92L232 106C232 147 8 147 8 106Z" fill="url(#${id})" stroke="#bdb8af" stroke-width="1.5" stroke-linejoin="round"/><path d="M8 92A112 31 0 0 0 232 92L213 91A93 23 0 0 1 27 91Z" fill="#fbfaf8" stroke="#bdb8af" stroke-width="1"/></svg>`;
+}
 async function vistaMastercard(el) {
   if (S.region !== 'AR') { el.innerHTML = '<div class="encabezado"><div><h1>Mastercard</h1></div></div><div class="panel"><div class="vacio"><span class="grande">El acuerdo es de Argentina</span>Para verlo, elegí Argentina arriba a la derecha.</div></div>'; return; }
   const E = S.mc || (S.mc = { mes: '', local: '', tipo: '', dia: null });
@@ -1736,7 +1748,7 @@ async function vistaMastercard(el) {
     const T = cuenta(elegidos()), quien = E.local || ({ Propios: 'Locales propios', Franquicias: 'Franquicias' }[E.tipo] || 'Todos los locales');
     $('#mc-per', el).textContent = `${quien}, ${E.dia == null ? `del 1 al ${N} de ${MESES_L[+r.mes.slice(5) - 1].toLowerCase()}` : fmtF(r.dias[E.dia])}`;
     $('#mc-tot', el).textContent = money(T.mc);
-    $('#mc-hel', el).innerHTML = MC_P.map((x, i) => `<figure>${heladoSvg(Array.from({ length: i ? 3 : 2 }, () => ({ p: i ? 30 : 14, c: x.c, o: x.o, t: '' })), i ? { W: 190, H: 270, pct: false } : { W: 130, H: 180, pct: false })}<figcaption><b>${num(T[x.k])}</b><span>${i ? 'kilos' : 'cuartos'}</span><strong>${money(T[x.k] * PR[i].valor)}</strong></figcaption></figure>`).join('');
+    $('#mc-hel', el).innerHTML = MC_P.map((x, i) => `<figure>${poteTelgopor(x.c, x.o)}<figcaption><b>${num(T[x.k])}</b><span>${i ? 'kilos' : 'cuartos'}</span><strong>${money(T[x.k] * PR[i].valor)}</strong></figcaption></figure>`).join('');
     $('#mc-suma', el).innerHTML = `<div><dt>Venta de los locales</dt><dd>${money(T.v)}</dd></div><span aria-hidden="true">+</span><div class="mc"><dt>Mastercard</dt><dd>${money(T.mc)}</dd></div><span aria-hidden="true">=</span><div class="tot"><dt>Total</dt><dd>${money(T.v + T.mc)}</dd></div>`;
     const pc = T.v + T.mc ? T.mc / (T.v + T.mc) * 100 : 0; $('#mc-rep', el).innerHTML = `Mastercard representa el <b>${pct1(pc)}</b> del total.`; $('#mc-barra', el).lastElementChild.style.flexBasis = pc + '%';
     $('#mc-lim', el).disabled = !(E.local || E.tipo || E.dia != null || E.mes);
