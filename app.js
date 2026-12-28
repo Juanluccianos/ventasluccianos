@@ -382,12 +382,16 @@ function ponerRegiones(lista) {
 // 1.6.1: nombre de la moneda para los títulos (antes todo lo que no era euro decía "dólares")
 const NOM_MONEDA = { USD: 'dólares', EUR: 'euros', ARS: 'pesos', UYU: 'pesos uruguayos', CLP: 'pesos chilenos', PYG: 'guaraníes' };
 const nomMoneda = () => NOM_MONEDA[reg().moneda] || reg().moneda;
-const SIMBOLO = { USD: 'US$', EUR: '€', ARS: '$', UYU: '$U', CLP: 'CLP$', PYG: '₲' };
+const SIMBOLO = { USD: 'USD', EUR: '€', ARS: '$', UYU: '$\u00a0UY', CLP: 'CLP$', PYG: '₲' };
 const fmtCache = new Map();
 function money(v, { dec = 0 } = {}) {
   if (v == null || isNaN(v)) return '—';
   const k = reg().moneda + dec;
-  if (!fmtCache.has(k)) fmtCache.set(k, new Intl.NumberFormat('es-AR', { style: 'currency', currency: reg().moneda, currencyDisplay: ['EUR', 'ARS'].includes(reg().moneda) ? 'narrowSymbol' : 'symbol', minimumFractionDigits: dec, maximumFractionDigits: dec }));
+  if (!fmtCache.has(k)) {
+    const f = new Intl.NumberFormat('es-AR', { style: 'currency', currency: reg().moneda, currencyDisplay: ['EUR', 'ARS'].includes(reg().moneda) ? 'narrowSymbol' : 'symbol', minimumFractionDigits: dec, maximumFractionDigits: dec });
+    const simb = { USD: SIMBOLO.USD, UYU: SIMBOLO.UYU }[reg().moneda];   // 2.5.2: USD y $ UY, igual en todas las apps
+    fmtCache.set(k, simb ? { format: (x) => f.formatToParts(x).map(p => p.type === 'currency' ? simb : p.value).join('') } : f);
+  }
   return fmtCache.get(k).format(v);
 }
 // Montos cortos para los ejes de los gráficos (12 mil, 1,2 M)
@@ -775,13 +779,21 @@ function grafico(puntos, { alto = 220, etiquetaCada = 1 } = {}) {
   return `<div class="graf" data-g="${id}"><div class="g-ley"><span><i class="lz-a"></i>Este período</span>${hayB ? '<span><i class="lz-b"></i>Año anterior</span>' : ''}</div>
     <div class="g-svg" style="height:${alto}px"></div><div class="g-tip" hidden></div></div>`;
 }
+// 2.5.2: si un importe del eje no entra a la izquierda (USD 200 mil, $ UY 500 mil), se agranda el margen y se dibuja de nuevo
+function ampliarEje(gr, cfg, ml, dibujar) {
+  const svg = $('svg', gr), x0 = svg?.getBoundingClientRect(); if (!x0?.width || cfg.ejeListo) return false;
+  const falta = Math.max(0, ...$$('text[text-anchor="end"]', svg).map(t => x0.left - t.getBoundingClientRect().left));
+  if (falta <= 0) return false;
+  cfg.ejeListo = true; cfg.ml = Math.ceil(ml + falta + 2); gr.dataset.w = ''; dibujar(gr);
+  return true;
+}
 function dibujarGrafico(gr) {
   const cfg = GRAFS.get(gr.dataset.g); if (!cfg) return;
   const caja = $('.g-svg', gr), W = Math.max(280, Math.round(caja.clientWidth || 600));
   if (gr.dataset.w === String(W)) return;
   gr.dataset.w = String(W);
   const { puntos, alto: H } = cfg, n = puntos.length;
-  const ml = 64, mr = 8, mt = 10, mb = 24;
+  const ml = cfg.ml || 64, mr = 8, mt = 10, mb = 24;
   // en pantallas chicas se muestran menos etiquetas abajo
   const cada = Math.max(cfg.etiquetaCada, Math.ceil(n / Math.max(4, Math.floor((W - ml) / 46))));
   const max = Math.max(1, ...puntos.map(p => Math.max(p.a || 0, p.b || 0)));
@@ -805,6 +817,7 @@ function dibujarGrafico(gr) {
   const etq = puntos.map((p, i) => i % cada === 0 ? `<text x="${cx(i)}" y="${H - 6}" class="g-eje" text-anchor="middle">${esc(p.etq)}</text>` : '').join('');
   const hits = puntos.map((p, i) => `<rect class="g-hit" data-i="${i}" x="${ml + bw * i}" y="${mt}" width="${bw}" height="${H - mt - mb}"/>`).join('');
   caja.innerHTML = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="Gráfico de ventas">${g}${barras}<path d="${linea}" class="g-b"/>${marcas}${etq}<line class="g-cruz" x1="0" x2="0" y1="${mt}" y2="${y(0)}" visibility="hidden"/>${hits}</svg>`;
+  if (ampliarEje(gr, cfg, ml, dibujarGrafico)) return;
   const tip = $('.g-tip', gr), cruz = $('.g-cruz', caja), svg = $('svg', caja);
   const mostrar = (rect) => {
     const p = puntos[Number(rect.dataset.i)]; if (!p) return;
@@ -1884,6 +1897,7 @@ function dibujarAn(gr) {
       s += `<text class="g-cuad" x="${ml + 6}" y="${mt + 12}">${esc(cuad[0])}</text><text class="g-cuad" x="${W - mr - 4}" y="${mt + 12}" text-anchor="end">${esc(cuad[1])}</text>`
         + `<text class="g-cuad" x="${ml + 6}" y="${mt + ih - 6}">${esc(cuad[2])}</text><text class="g-cuad" x="${W - mr - 4}" y="${mt + ih - 6}" text-anchor="end">${esc(cuad[3])}</text>`; }
     caja.innerHTML = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(cfg.aria || '')}">${s}${hits}</svg>`;
+    if (ampliarEje(gr, cfg, ml, dibujarAn)) return;
     conectarTip(gr, caja, W, (h) => ({ x: Number(h.getAttribute('cx')), html: cfg.tip(Number(h.dataset.i)) }));
     return;
   }
@@ -1922,6 +1936,7 @@ function dibujarAn(gr) {
   (cfg.refs || []).forEach(r => { const izq = r.lado === 'izq'; s += `<line class="g-ref" x1="${ml}" x2="${W - mr}" y1="${Y(r.v)}" y2="${Y(r.v)}"/><text class="g-eje g-ref-t" x="${izq ? ml + 6 : W - mr}" y="${Y(r.v) - 6}" text-anchor="${izq ? 'start' : 'end'}">${esc(r.txt)}</text>`; });
   for (let i = 0; i < n; i++) hits += `<rect class="g-hit" data-i="${i}" x="${ml + bw * i}" y="${mt}" width="${bw}" height="${ih}"/>`;
   caja.innerHTML = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(cfg.aria || '')}">${s}<line class="g-cruz" x1="0" x2="0" y1="${mt}" y2="${mt + ih}" visibility="hidden"/>${hits}</svg>`;
+  if (ampliarEje(gr, cfg, ml, dibujarAn)) return;
   conectarTip(gr, caja, W, (h) => ({ x: Number(h.getAttribute('x')) + Number(h.getAttribute('width')) / 2, html: cfg.tip(Number(h.dataset.i)), cruz: cfg.tipo === 'lineas' }));
 }
 function conectarTip(gr, caja, W, info) {
