@@ -2638,7 +2638,7 @@ async function vistaComparables(el) {
   const R = await api(URL_CMP);
   if (!R.ultimo_dia || !R.locales.length) { el.innerHTML = '<div class="encabezado"><div><h1>Locales comparables</h1></div></div><div class="panel"><div class="vacio"><span class="grande">Todavía no hay ventas cargadas</span></div></div>'; return; }
   const D = cmpPreparar(R), u = D.ult;
-  const E = S.cmp || (S.cmp = { preset: 'mesant', desde: '', hasta: '', tipo: '', comp: '', met: 't', vista: 'rank', q: '', todos: false });
+  const E = S.cmp || (S.cmp = { preset: 'mesant', desde: '', hasta: '', tipo: '', comp: '', met: 't', graf: 'var', vista: 'rank', q: '', todos: false });
   if (E.preset) [E.desde, E.hasta] = cmpPreset(E.preset, u);
   if (E.desde < D.min) E.desde = D.min; if (E.hasta > u) E.hasta = u; if (E.desde > E.hasta) E.desde = E.hasta;
   const meses = listaMesesF(D.min.slice(0, 7), u.slice(0, 7)), finM = (k) => finDeMesF(k) > u ? u : finDeMesF(k);
@@ -2655,7 +2655,7 @@ async function vistaComparables(el) {
         <div class="campo cp-seg"><span class="lbl-campo">Tipo de local</span><div class="seg seg-f" id="cp-tipo" style="margin:0">${TIPOS_LOC.map(([v, x]) => `<button type="button" data-t="${v}">${x}</button>`).join('')}</div></div></div></div></div>
     <p class="cp-lec" id="cp-lec"></p><div class="cp-cards" id="cp-cards" role="group" aria-label="Elegir la medida"></div>
     <section class="panel cb-loc"><div class="cl-tit"><h2 id="cp-tt"></h2><p id="cp-ts"></p></div><div id="cp-tot"></div></section>
-    <section class="panel cb-loc"><div class="cl-tit con"><div><h2 id="cp-mt"></h2><p>Cada mes y el mismo mes del año anterior, con los locales comparables de ese mes. Tocá un mes para verlo en toda la pantalla.</p></div><div class="g-ley cp-ley"><span><i class="a"></i>Año anterior</span><span><i class="g"></i>Este año</span></div></div><div class="cp-meses" id="cp-meses"></div></section>
+    <section class="panel cb-loc"><div class="cl-tit con"><div><h2 id="cp-mt"></h2><p>Contra el mismo mes del año anterior. Tocá un mes para verlo en toda la pantalla.</p></div><div class="cp-acc"><div class="g-ley cp-ley" id="cp-gl"><span><i class="a"></i>Año anterior</span><span><i class="g"></i>Este año</span></div><div class="seg seg-f" id="cp-graf"><button type="button" data-g="var">Variación</button><button type="button" data-g="dos">Los dos años</button></div></div></div><div class="cp-meses" id="cp-meses"></div></section>
     <section class="panel cb-loc"><div class="cl-tit con"><div><h2 id="cp-lt"></h2><p id="cp-ls"></p></div><div class="cp-acc"><div class="seg seg-f" id="cp-vis"><button type="button" data-v="rank">Ranking</button><button type="button" data-v="cua">Cuadro completo</button></div><label class="tl-buscar">${ICO.search}<input type="search" id="cp-q" placeholder="Buscar local" aria-label="Buscar local" value="${esc(E.q)}"></label></div></div><div id="cp-lista"></div></section>
     <section class="panel cb-loc"><div class="cl-tit"><h2 id="cp-ft"></h2><p>Vendieron en este período, pero no tienen contra qué compararse. Primero las aperturas, de la más nueva a la más antigua; después, los que en alguno de los dos años estuvieron cerrados o vendieron pocos días.</p></div><div class="cp-fuera" id="cp-fuera"></div></section>
     <section class="panel cb-loc cp-notas"><div class="cl-tit"><h2>Cómo se calcula</h2></div>
@@ -2698,10 +2698,11 @@ async function vistaComparables(el) {
   };
   const porMes = () => {
     const ms = meses.slice(-12).map(k => { const c = cmpCalcular(D, k + '-01', finM(k), semana(k + '-01', finM(k))).si.filter(x => !E.tipo || x.g === E.tipo); const t = c.length ? cmpTotal(c) : null; return { k, n: c.length, w: t && t.w[E.met], z: t && t[E.met] }; });
-    const mx = Math.max(1, ...ms.flatMap(x => x.z || [0])), H = (v) => Math.max(2, v / mx * 132).toFixed(1), f = CMP_MED[E.met].cor;
+    const mx = Math.max(1, ...ms.flatMap(x => x.z || [0])), H = (v) => Math.max(2, v / mx * 132).toFixed(1), f = CMP_MED[E.met].cor, vari = E.graf === 'var', vs = ms.map(x => x.w || 0), hi = Math.max(0, ...vs), lo = Math.min(0, ...vs), Y = (v) => 24 + (hi - v) / ((hi - lo) || 1) * 118;
+    $$('#cp-graf button', el).forEach(b => b.classList.toggle('on', (b.dataset.g === 'var') === vari)); $('#cp-gl', el).style.visibility = vari ? 'hidden' : '';
     $('#cp-mt', el).textContent = `${CMP_MED[E.met].n}, mes a mes`;
     $('#cp-meses', el).innerHTML = ms.map(x => { const parcial = finDeMesF(x.k) > u, t = `${nomMesMay(x.k)}${parcial ? ` (al ${+u.slice(8)})` : ''}: ${x.z ? `${f(x.z[0])} contra ${f(x.z[1])}, ${cmpPct(x.w)}. ${num(x.n)} locales` : 'sin locales comparables'}`, p = Math.round((x.w || 0) * 100);
-      return `<button type="button" data-k="${x.k}" class="${x.k >= E.desde.slice(0, 7) && x.k <= E.hasta.slice(0, 7) ? 'on' : ''}" title="${esc(t)}" aria-label="${esc(t)}"><span class="cp-g">${x.z ? `<b class="${cmpSigno(x.w)}">${(p > 0 ? '+' : p < 0 ? '−' : '') + Math.abs(p)}%</b><span><i class="a" style="height:${H(x.z[1])}px"></i><i class="g" style="height:${H(x.z[0])}px"></i></span>` : ''}</span><small>${esc(nomMes(x.k))}</small></button>`; }).join('');
+      return `<button type="button" data-k="${x.k}" class="${x.k >= E.desde.slice(0, 7) && x.k <= E.hasta.slice(0, 7) ? 'on' : ''}" title="${esc(t)}" aria-label="${esc(t)}"><span class="cp-g${vari ? ' va' : ''}">${vari ? `<i class="eje" style="top:${Y(0).toFixed(1)}px"></i>${x.z ? `<i class="${x.w >= 0 ? 'g' : 'p'}" style="top:${Math.min(Y(0), Y(x.w)).toFixed(1)}px;height:${Math.max(2, Math.abs(Y(x.w) - Y(0))).toFixed(1)}px"></i><b class="${cmpSigno(x.w)}" style="top:${(x.w >= 0 ? Y(x.w) - 21 : Y(x.w) + 2).toFixed(1)}px">${(p > 0 ? '+' : p < 0 ? '−' : '') + Math.abs(p)}%</b>` : ''}` : x.z ? `<b class="${cmpSigno(x.w)}">${(p > 0 ? '+' : p < 0 ? '−' : '') + Math.abs(p)}%</b><span><i class="a" style="height:${H(x.z[1])}px"></i><i class="g" style="height:${H(x.z[0])}px"></i></span>` : ''}</span><small>${esc(nomMes(x.k))}</small></button>`; }).join('');
   };
   const lista = () => {
     const m = E.met, o = CMP_MED[m], q = sinTilde(E.q), ord = [...xs].sort((a, b) => b.z.w[m] - a.z.w[m]).filter(x => !q || sinTilde(x.n).includes(q)), rank = E.vista === 'rank';
@@ -2756,6 +2757,7 @@ async function vistaComparables(el) {
   $('#cp-comp', el).onclick = (e) => { const b = e.target.closest('[data-c]'); if (b) cambiar({ comp: b.dataset.c, todos: false }); };
   $('#cp-cards', el).onclick = (e) => { const b = e.target.closest('[data-m]'); if (b) cambiar({ met: b.dataset.m }); };
   $('#cp-meses', el).onclick = (e) => { const b = e.target.closest('[data-k]'); if (b) cambiar({ preset: '', desde: b.dataset.k + '-01', hasta: finM(b.dataset.k), todos: false }); };
+  $('#cp-graf', el).onclick = (e) => { const b = e.target.closest('[data-g]'); if (b) { E.graf = b.dataset.g; porMes(); } };
   $('#cp-vis', el).onclick = (e) => { const b = e.target.closest('[data-v]'); if (b) { E.vista = b.dataset.v; lista(); filtrarLocales(); } };
   $('#cp-q', el).oninput = (e) => { E.q = e.target.value.trim(); lista(); filtrarLocales(); };
   $('#cp-lista', el).onclick = (e) => { const t = e.target; if (t.closest('[data-m]')) return cambiar({ met: t.closest('[data-m]').dataset.m }); if (t.closest('[data-todos]')) { E.todos = true; lista(); return filtrarLocales(); } if (t.closest('[data-menos]')) { E.todos = false; lista(); return filtrarLocales(); } const l = t.closest('[data-local]'); if (l) verLocal(l.dataset.local); };
