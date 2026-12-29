@@ -1663,3 +1663,6 @@ button.cp-f { cursor: pointer; } button.cp-f:hover { background: var(--surface-2
   .cp-f { padding: 0 2px; } .cp-f:not(.cua) { grid-template-columns: 122px minmax(0, 1fr) 62px; gap: 8px; } .cp-f:not(.cua) .r { display: none; } .cp-f .n { font-size: 13.5px; } .cp-f.cua { grid-template-columns: 100px repeat(4, minmax(0, 1fr)); gap: 3px; } .cp-f .q { font-size: 12px; } .cp-f.cua.cab { height: 62px; } .cp-f.cab button { font-size: 11.5px; line-height: 1.2; }
   .cp-fuera { columns: 1; } .cp-k { grid-template-columns: 1fr 1fr; } .cp-bar button > span { height: 140px; } .cp-bar small { font-size: 11px; }
 }
+/* 2.8.0: comparables y total */
+#cp-tot .cp-f .n { overflow: visible; }
+@media (max-width: 700px) { #cp-tot .cp-f { grid-template-columns: 186px minmax(0, 1fr) 62px; } }

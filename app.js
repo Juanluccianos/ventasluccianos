@@ -2496,7 +2496,7 @@ async function vistaGuia(el) {
       <p><b>Inicio.</b> El mes en curso, el último día, el año y los últimos 12 meses, cada uno contra el año anterior. Abajo, cada local (con subtotales de propios y franquicias), el día a día del mes y el mes a mes del año.</p>
       <p><b>Comparar períodos.</b> Elegís cualquier rango (una semana, un mes, una temporada) y se compara contra las mismas fechas del año anterior. Se baja a Excel con el detalle por día y local.</p>
       <p><b>Mes a mes.</b> Venta, tickets y ticket promedio de los últimos 24 meses. <b>Evolución</b> separa los locales de siempre de los que fueron abriendo y muestra todos los locales, mes por mes. <b>Carrera</b> es el ranking de locales de cada mes.</p>
-      <p><b>Locales comparables.</b> Solo en Argentina: los locales que también vendían en las mismas fechas del año anterior. Compara tickets, venta en dólares, venta sin inflación y ticket promedio sin inflación, local por local, para un día, un mes o cualquier período.</p>
+      <p><b>Locales comparables.</b> Solo en Argentina: los locales que también vendían en las mismas fechas del año anterior. Compara tickets, venta en dólares, venta sin inflación y ticket promedio sin inflación, local por local y contra el total de locales, para un día, un mes o cualquier período.</p>
       <p><b>Productos y Análisis.</b> Salen de Shares (todas las regiones menos Estados Unidos): qué se vende, cuánto y dónde. Arriba se elige el período y si mirar propios, franquicias o todos.</p>
       <p><b>Medios de cobro.</b> Qué parte de la venta entró con cada medio, en los últimos 24 meses y en cada local. Cuanto más grande la bocha, más pesa ese medio.</p>
       <p><b>Mastercard.</b> Los cuartos y kilos de regalo del acuerdo con Mastercard, por local y por día, con lo que corresponde cobrarle. En la caja salen a un centavo: por eso ese importe se muestra aparte y no se suma en las demás pantallas. Se actualiza cuatro veces por día, con las ventas hasta el día anterior.</p>
@@ -2552,7 +2552,7 @@ const cmpSumar = (a, b) => { for (const k of ['t', 'u', 'r', 'v']) { a[k][0] += 
 // Un período completo: qué locales se comparan (con sus cuatro medidas) y cuáles quedan afuera
 function cmpCalcular(D, desde, hasta, sem = false) {
   const clave = desde + hasta + sem; if (D.uso.has(clave)) return D.uso.get(clave);
-  const T = cmpTramos(D, desde, hasta, sem), si = [], no = [], { dolar, ipc } = D.R;
+  const T = cmpTramos(D, desde, hasta, sem), si = [], no = [], ya = [], { dolar, ipc } = D.R;
   for (const l of D.ls) {
     const V = (i) => l.v[i - l.o] || 0, K = (i) => l.t[i - l.o] || 0, z = cmpCero(); let ok = true, a = 0, vb = 0, mal = null;
     for (const t of T) {
@@ -2561,9 +2561,10 @@ function cmpCalcular(D, desde, hasta, sem = false) {
       a += na; vb += nb; const n = t.d.length; // El mes que más lo deja afuera: { p: parte de los días que vendió, y: 1 = el año anterior }
       for (const [q, y] of [[nb, 1], [na, 0]]) if (q < n * CMP_DIAS_MIN && (!mal || q / n < mal.p)) mal = { p: q / n, y, q, n, i: t.d[t.d.length - 1][y] }; if (!mal && sb < sa * COMP_MIN) mal = { p: 1, y: 1, poco: true, i: t.d[t.d.length - 1][1] }; if (na < n * CMP_DIAS_MIN || nb < n * CMP_DIAS_MIN || sb < sa * COMP_MIN) ok = false;
     }
-    if (ok) si.push({ n: l.n, g: l.g, z: cmpCerrar(z) }); else if (a) no.push({ n: l.n, g: l.g, abrio: sumarDiasF(D.R.desde, l.ab), antes: vb, mal, l });
+    if (ok) si.push({ n: l.n, g: l.g, z: cmpCerrar(z) }); else if (!a && vb) ya.push({ n: l.n, g: l.g, z: cmpCerrar(z) });   // vendía el año anterior y este año no: solo cuenta en el total
+    else if (a) no.push({ n: l.n, g: l.g, z: cmpCerrar(z), abrio: sumarDiasF(D.R.desde, l.ab), antes: vb, mal, l });
   }
-  const r = { si, no }; if (D.uso.size > 60) D.uso.clear(); D.uso.set(clave, r); return r;
+  const r = { si, no, ya }; if (D.uso.size > 60) D.uso.clear(); D.uso.set(clave, r); return r;
 }
 const cmpTotal = (xs) => cmpCerrar(xs.reduce((a, x) => cmpSumar(a, x.z), cmpCero()));
 const cmpSigno = (v) => v == null ? '' : v >= 0 ? 'mas' : 'men';
@@ -2653,6 +2654,7 @@ async function vistaComparables(el) {
         <div class="campo cp-seg"><span class="lbl-campo">Año anterior</span><div class="seg seg-f" id="cp-comp" style="margin:0"><button type="button" data-c="fecha">Misma fecha</button><button type="button" data-c="sem">Mismo día de la semana</button></div></div>
         <div class="campo cp-seg"><span class="lbl-campo">Tipo de local</span><div class="seg seg-f" id="cp-tipo" style="margin:0">${TIPOS_LOC.map(([v, x]) => `<button type="button" data-t="${v}">${x}</button>`).join('')}</div></div></div></div></div>
     <p class="cp-lec" id="cp-lec"></p><div class="cp-cards" id="cp-cards" role="group" aria-label="Elegir la medida"></div>
+    <section class="panel cb-loc"><div class="cl-tit"><h2 id="cp-tt"></h2><p id="cp-ts"></p></div><div id="cp-tot"></div></section>
     <section class="panel cb-loc"><div class="cl-tit con"><div><h2 id="cp-mt"></h2><p>Cada mes y el mismo mes del año anterior, con los locales comparables de ese mes. Tocá un mes para verlo en toda la pantalla.</p></div><div class="g-ley cp-ley"><span><i class="a"></i>Año anterior</span><span><i class="g"></i>Este año</span></div></div><div class="cp-meses" id="cp-meses"></div></section>
     <section class="panel cb-loc"><div class="cl-tit con"><div><h2 id="cp-lt"></h2><p id="cp-ls"></p></div><div class="cp-acc"><div class="seg seg-f" id="cp-vis"><button type="button" data-v="rank">Ranking</button><button type="button" data-v="cua">Cuadro completo</button></div><label class="tl-buscar">${ICO.search}<input type="search" id="cp-q" placeholder="Buscar local" aria-label="Buscar local" value="${esc(E.q)}"></label></div></div><div id="cp-lista"></div></section>
     <section class="panel cb-loc"><div class="cl-tit"><h2 id="cp-ft"></h2><p>Vendieron en este período, pero no tienen contra qué compararse. Primero las aperturas, de la más nueva a la más antigua; después, los que en alguno de los dos años estuvieron cerrados o vendieron pocos días.</p></div><div class="cp-fuera" id="cp-fuera"></div></section>
@@ -2664,7 +2666,7 @@ async function vistaComparables(el) {
       <p><b>Ticket promedio sin inflación.</b> Si el ticket promedio sube 19% en pesos y los precios suben 33%, cada compra vale menos que antes: 1,19 dividido 1,33 da 0,89, es decir, 11% menos. Refleja los precios y también lo que lleva cada cliente.</p></section>`;
   const cMes = conectarMes($('#cp-mes', el), { valor: mesElegido, meses, elegir: (k) => cambiar({ preset: '', desde: k + '-01', hasta: finM(k), todos: false }) });
   const cRg = conectarRango($('#cp-rg', el), { valor: () => [E.desde, E.hasta], min: D.min, max: u, elegir: (d, h) => cambiar({ preset: '', desde: d, hasta: h, todos: false }) });
-  let C, T, xs;
+  let C, T, xs, G0;
 
   const nom = (t) => t.charAt(0).toUpperCase() + t.slice(1);
   const perTxt = () => { const m = mesElegido(); return m ? `${nomMes(m, true).replace(' ', ' de ')}${E.hasta === finDeMesF(m) ? '' : ` (al ${+E.hasta.slice(8)})`}` : rangoCmp(E.desde, E.hasta); };
@@ -2684,6 +2686,15 @@ async function vistaComparables(el) {
     else $('#cp-lec', el).textContent = 'Ningún local tiene comparación con estos filtros.';
     $('#cp-cards', el).innerHTML = Object.entries(CMP_MED).map(([m, o]) => { const up = xs.filter(x => x.z.w[m] >= 0).length, dn = n - up;
       return `<button type="button" class="${E.met === m ? 'on' : ''}" data-m="${m}" aria-pressed="${E.met === m}"><span>${o.n}</span><strong class="${n ? cmpSigno(T.w[m]) : ''}">${n ? cmpPct(T.w[m]) : '—'}</strong><small>${n ? (m === 'r' || m === 'p') ? `En pesos ${cmpPct(m === 'r' ? pes : tp)}, ${infl}` : `${o.cor(T[m][0]).replace(/ /g, '\u00a0')} contra ${o.cor(T[m][1]).replace(/ /g, '\u00a0')}` : 'Sin comparación'}</small><i class="cp-pro">${up ? `<i class="g" style="flex:${up}"></i>` : ''}${dn ? `<i class="p" style="flex:${dn}"></i>` : ''}</i><small>${num(up)} ${up === 1 ? 'sube' : 'suben'}, ${num(dn)} ${dn === 1 ? 'baja' : 'bajan'}</small></button>`; }).join('');
+  };
+  // Comparables, el resto y el total de la red: el total sube o baja también por las aperturas y los cierres
+  const totales = () => {
+    const m = E.met, o = CMP_MED[m], de = (x) => !E.tipo || x.g === E.tipo, no = C.no.filter(de), ya = C.ya.filter(de), Rz = cmpTotal([...no, ...ya]), G = cmpTotal([...xs, ...no, ...ya]), ant = xs.length + no.filter(x => x.z.v[1] > 0).length + ya.length;
+    G0 = G; $('#cp-tt', el).textContent = `${o.n}: comparables y total de locales`;
+    $('#cp-ts', el).textContent = `El total suma los locales que no entran en la comparación: aperturas, cierres y los que vendieron pocos días. Vendieron ${num(xs.length + no.length)} locales este año y ${num(ant)} el anterior.`;
+    const filas = [[`Comparables (${num(xs.length)})`, T, xs.length], [`Resto de los locales (${num(no.length)})`, Rz, 0], [`Total (${num(xs.length + no.length)})`, G, 1]], vs = filas.filter(f => f[2] && f[1].w[m] != null).map(f => f[1].w[m]), hi = Math.max(0, ...vs), lo = Math.min(0, ...vs), px = (v) => (v - lo) / ((hi - lo) || 1) * 100, x0 = px(0);
+    $('#cp-tot', el).innerHTML = `<div class="cp-f cab"><span></span><span class="r">Este año</span><span class="r">${m === 'r' || m === 'p' ? 'Anterior ajustado' : 'Año anterior'}</span><span></span><strong>Variación</strong></div>` + filas.map(([n, z, v], i) => { const w = v ? z.w[m] : null;
+      return `<div class="cp-f${i === 2 ? ' tot' : ''}"><span class="n">${n}</span><span class="r">${z.v[0] ? o.f(z[m][0]) : '—'}</span><span class="r a">${z.v[1] ? o.f(z[m][1]) : '—'}</span><span class="cp-b">${w == null ? '' : `<u style="left:${x0}%"></u><i class="${w >= 0 ? 'g' : 'p'}" style="left:${Math.min(x0, px(w))}%;width:max(2px,${Math.abs(px(w) - x0)}%)"></i>`}</span><strong class="${cmpSigno(w)}">${w == null ? '—' : cmpPct(w)}</strong></div>`; }).join('');
   };
   const porMes = () => {
     const ms = meses.slice(-12).map(k => { const c = cmpCalcular(D, k + '-01', finM(k), semana(k + '-01', finM(k))).si.filter(x => !E.tipo || x.g === E.tipo); const t = c.length ? cmpTotal(c) : null; return { k, n: c.length, w: t && t.w[E.met], z: t && t[E.met] }; });
@@ -2715,14 +2726,14 @@ async function vistaComparables(el) {
     const corta = (f) => fmtF(f).replace(/\/20(\d\d)$/, '/$1');
     const motivo = (x) => {
       if (!x.antes) { const v = x.l.v, i0 = D.idx(espejoC(E.desde, semana())) - x.l.o; let i = i0, j = i0; while (i >= 0 && !v[i]) i--; while (j < v.length && !v[j]) j++; const fe = (k) => corta(sumarDiasF(R.desde, x.l.o + k)); return i < 0 ? `sin ventas hasta el ${fe(j)}` : `cerrado del ${fe(i + 1)} al ${fe(j - 1)}`; }
-      const m = x.mal, k = m && nomMes(D.meses[m.i]); return !m ? '' : m.poco ? `ventas muy bajas en ${k}` : m.q ? `en ${k} vendió ${m.q} de ${m.n} días` : `sin ventas en ${k}`; };
+      const m = x.mal, k = m && nomMes(D.meses[m.i]); return !m ? '' : m.poco ? `ventas muy bajas en ${k}` : m.q ? `${m.q} de ${m.n} días en ${k}` : `sin ventas en ${k}`; };
     const f = C.no.filter(x => !E.tipo || x.g === E.tipo), ini = espejoC(E.desde, semana()), t = (x) => x.abrio > ini ? 'abrió el ' + fmtF(x.abrio) : motivo(x);
     $('#cp-ft', el).textContent = `${num(f.length)} ${f.length === 1 ? 'local queda' : 'locales quedan'} afuera de la comparación`;
     $('#cp-fuera', el).innerHTML = f.sort((a, b) => (a.abrio > ini) === (b.abrio > ini) ? (a.abrio > ini ? (a.abrio < b.abrio ? 1 : a.abrio > b.abrio ? -1 : a.n.localeCompare(b.n, 'es')) : a.n.localeCompare(b.n, 'es')) : a.abrio > ini ? -1 : 1).map(x => `<div><span title="${esc(x.n)}">${esc(x.n)}</span><small>${t(x)}</small></div>`).join('');
   };
   const pintar = () => {
     C = cmpCalcular(D, E.desde, E.hasta, semana()); xs = C.si.filter(x => !E.tipo || x.g === E.tipo); T = cmpTotal(xs);
-    filtros(); arriba(); porMes(); lista(); fuera(); filtrarLocales();
+    filtros(); arriba(); totales(); porMes(); lista(); fuera(); filtrarLocales();
   };
   const cambiar = (x) => { Object.assign(E, x); pintar(); };
   const verLocal = (n) => {
@@ -2752,7 +2763,7 @@ async function vistaComparables(el) {
     const c = (n, g, z) => [n, g, z.t[0], z.t[1], csvNum(z.w.t * 100, 1), csvNum(z.v[0]), csvNum(z.v[1]), csvNum(z.u[0]), csvNum(z.u[1]), csvNum(z.w.u * 100, 1), csvNum(z.r[1]), csvNum(z.w.r * 100, 1), csvNum(z.p[0]), csvNum(z.p[1]), csvNum(z.w.p * 100, 1)];
     bajarCSV([[`Locales comparables, Argentina: ${fmtF(E.desde)} al ${fmtF(E.hasta)} contra ${fmtF(espejoC(E.desde, semana()))} al ${fmtF(espejoC(E.hasta, semana()))}`], [],
       ['Local', 'Tipo', 'Tickets', 'Tickets año anterior', 'Tickets, variación %', 'Venta ($)', 'Venta año anterior ($)', 'Venta (USD)', 'Venta año anterior (USD)', 'Venta en USD, variación %', 'Venta año anterior a precios de este año ($)', 'Venta sin inflación, variación %', 'Ticket promedio ($)', 'Ticket promedio año anterior a precios de este año ($)', 'Ticket promedio sin inflación, variación %'],
-      ...[...xs].sort((a, b) => a.n.localeCompare(b.n, 'es')).map(x => c(x.n, x.g, x.z)), ...(xs.length ? [c('Total', '', T)] : [])], `locales-comparables-${E.desde}-al-${E.hasta}.csv`);
+      ...[...xs].sort((a, b) => a.n.localeCompare(b.n, 'es')).map(x => c(x.n, x.g, x.z)), ...(xs.length ? [c('Total comparables', '', T)] : []), c('Total de todos los locales', '', G0)], `locales-comparables-${E.desde}-al-${E.hasta}.csv`);
   };
   pintar();
 }
