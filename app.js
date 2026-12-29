@@ -2554,13 +2554,14 @@ function cmpCalcular(D, desde, hasta, sem = false) {
   const clave = desde + hasta + sem; if (D.uso.has(clave)) return D.uso.get(clave);
   const T = cmpTramos(D, desde, hasta, sem), si = [], no = [], { dolar, ipc } = D.R;
   for (const l of D.ls) {
-    const V = (i) => l.v[i - l.o] || 0, K = (i) => l.t[i - l.o] || 0, z = cmpCero(); let ok = true, a = 0, vb = 0;
+    const V = (i) => l.v[i - l.o] || 0, K = (i) => l.t[i - l.o] || 0, z = cmpCero(); let ok = true, a = 0, vb = 0, mal = null;
     for (const t of T) {
       let na = 0, nb = 0, sa = 0, sb = 0;
       for (const [i, j] of t.d) { const x = V(i), y = V(j); if (x > 0) { na++; sa += x; z.t[0] += K(i); z.u[0] += x / dolar[i]; z.r[0] += x; z.v[0] += x; } if (y > 0) { nb++; sb += y; z.t[1] += K(j); z.u[1] += y / dolar[j]; z.r[1] += y * ipc[D.meses[i]] / ipc[D.meses[j]]; z.v[1] += y; } }
-      a += na; vb += nb; const n = t.d.length; if (na < n * CMP_DIAS_MIN || nb < n * CMP_DIAS_MIN || sb < sa * COMP_MIN) ok = false;
+      a += na; vb += nb; const n = t.d.length; // El mes que más lo deja afuera: { p: parte de los días que vendió, y: 1 = el año anterior }
+      for (const [q, y] of [[nb, 1], [na, 0]]) if (q < n * CMP_DIAS_MIN && (!mal || q / n < mal.p)) mal = { p: q / n, y, q, n, i: t.d[t.d.length - 1][y] }; if (!mal && sb < sa * COMP_MIN) mal = { p: 1, y: 1, poco: true, i: t.d[t.d.length - 1][1] }; if (na < n * CMP_DIAS_MIN || nb < n * CMP_DIAS_MIN || sb < sa * COMP_MIN) ok = false;
     }
-    if (ok) si.push({ n: l.n, g: l.g, z: cmpCerrar(z) }); else if (a) no.push({ n: l.n, g: l.g, abrio: sumarDiasF(D.R.desde, l.ab), antes: vb });
+    if (ok) si.push({ n: l.n, g: l.g, z: cmpCerrar(z) }); else if (a) no.push({ n: l.n, g: l.g, abrio: sumarDiasF(D.R.desde, l.ab), antes: vb, mal, l });
   }
   const r = { si, no }; if (D.uso.size > 60) D.uso.clear(); D.uso.set(clave, r); return r;
 }
@@ -2654,7 +2655,7 @@ async function vistaComparables(el) {
     <p class="cp-lec" id="cp-lec"></p><div class="cp-cards" id="cp-cards" role="group" aria-label="Elegir la medida"></div>
     <section class="panel cb-loc"><div class="cl-tit con"><div><h2 id="cp-mt"></h2><p>Cada mes y el mismo mes del año anterior, con los locales comparables de ese mes. Tocá un mes para verlo en toda la pantalla.</p></div><div class="g-ley cp-ley"><span><i class="a"></i>Año anterior</span><span><i class="g"></i>Este año</span></div></div><div class="cp-meses" id="cp-meses"></div></section>
     <section class="panel cb-loc"><div class="cl-tit con"><div><h2 id="cp-lt"></h2><p id="cp-ls"></p></div><div class="cp-acc"><div class="seg seg-f" id="cp-vis"><button type="button" data-v="rank">Ranking</button><button type="button" data-v="cua">Cuadro completo</button></div><label class="tl-buscar">${ICO.search}<input type="search" id="cp-q" placeholder="Buscar local" aria-label="Buscar local" value="${esc(E.q)}"></label></div></div><div id="cp-lista"></div></section>
-    <section class="panel cb-loc"><div class="cl-tit"><h2 id="cp-ft"></h2><p>Vendieron en este período, pero no tienen contra qué compararse. Ordenados por fecha de apertura, del más nuevo al más antiguo.</p></div><div class="cp-fuera" id="cp-fuera"></div></section>
+    <section class="panel cb-loc"><div class="cl-tit"><h2 id="cp-ft"></h2><p>Vendieron en este período, pero no tienen contra qué compararse. Primero las aperturas, de la más nueva a la más antigua; después, los que en alguno de los dos años estuvieron cerrados o vendieron pocos días.</p></div><div class="cp-fuera" id="cp-fuera"></div></section>
     <section class="panel cb-loc cp-notas"><div class="cl-tit"><h2>Cómo se calcula</h2></div>
       <p><b>Local comparable.</b> Vendió al menos el 70% de los días de cada mes del período, este año y el anterior. Las aperturas y los que estuvieron cerrados quedan afuera de los dos lados. Un local que abrió justo en ese mes del año anterior entra, y su variación suele verse más baja por el efecto de la apertura.</p>
       <p><b>Año anterior.</b> <b>Misma fecha</b> compara el 28 contra el 28. <b>Mismo día de la semana</b> compara un lunes contra el lunes equivalente (364 días antes): conviene para un día o pocos días, y es lo que se usa en períodos de menos de una semana si no se elige otra cosa, salvo Navidad y Año Nuevo.</p>
@@ -2710,7 +2711,12 @@ async function vistaComparables(el) {
     $('#cp-lista', el).innerHTML = !xs.length ? '<div class="vacio">Ningún local tiene comparación con estos filtros.</div>' : !ord.length ? '<div class="vacio">Ningún local comparable coincide con la búsqueda.</div>' : h + (E.todos && !q && ord.length > 24 ? '<button type="button" class="cp-mas" data-menos>Ver solo los extremos</button>' : '');
   };
   const fuera = () => {
-    const f = C.no.filter(x => !E.tipo || x.g === E.tipo), ini = espejoC(E.desde, semana()), t = (x) => x.abrio > ini ? 'abrió el ' + fmtF(x.abrio) : x.antes ? 'cerrado en parte' : 'sin ventas el año anterior';
+    // Por qué queda afuera un local que ya existía: cerrado en esas fechas (y desde cuándo hasta cuándo) o abierto solo algunos días
+    const corta = (f) => fmtF(f).replace(/\/20(\d\d)$/, '/$1');
+    const motivo = (x) => {
+      if (!x.antes) { const v = x.l.v, i0 = D.idx(espejoC(E.desde, semana())) - x.l.o; let i = i0, j = i0; while (i >= 0 && !v[i]) i--; while (j < v.length && !v[j]) j++; const fe = (k) => corta(sumarDiasF(R.desde, x.l.o + k)); return i < 0 ? `sin ventas hasta el ${fe(j)}` : `cerrado del ${fe(i + 1)} al ${fe(j - 1)}`; }
+      const m = x.mal, k = m && nomMes(D.meses[m.i]); return !m ? '' : m.poco ? `ventas muy bajas en ${k}` : m.q ? `en ${k} vendió ${m.q} de ${m.n} días` : `sin ventas en ${k}`; };
+    const f = C.no.filter(x => !E.tipo || x.g === E.tipo), ini = espejoC(E.desde, semana()), t = (x) => x.abrio > ini ? 'abrió el ' + fmtF(x.abrio) : motivo(x);
     $('#cp-ft', el).textContent = `${num(f.length)} ${f.length === 1 ? 'local queda' : 'locales quedan'} afuera de la comparación`;
     $('#cp-fuera', el).innerHTML = f.sort((a, b) => (a.abrio > ini) === (b.abrio > ini) ? (a.abrio > ini ? (a.abrio < b.abrio ? 1 : a.abrio > b.abrio ? -1 : a.n.localeCompare(b.n, 'es')) : a.n.localeCompare(b.n, 'es')) : a.abrio > ini ? -1 : 1).map(x => `<div><span title="${esc(x.n)}">${esc(x.n)}</span><small>${t(x)}</small></div>`).join('');
   };
