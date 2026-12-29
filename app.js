@@ -268,6 +268,7 @@ const ICO = {
   info: svgI('<circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 8h.01"/>'),
   analisis: svgI('<path d="M3 3v18h18"/><path d="m7 14 4-4 3 3 5-6"/>'),
   clima: svgI('<path d="M7 15.5a4 4 0 0 1-.5-7.97A5.5 5.5 0 0 1 17 9a3.3 3.3 0 0 1 .5 6.5"/><path d="M9 18v2M12.5 16v4M16 18v2"/>'),
+  personal: svgI('<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 4.8a3.5 3.5 0 0 1 0 6.4M18 14.2a6.5 6.5 0 0 1 3.5 5.8"/>'),
   comparables: svgI('<path d="M4 9.5V20a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1V9.5"/><path d="M4.5 3h15L22 8a2.5 2.5 0 0 1-5 .5 2.5 2.5 0 0 1-5 0 2.5 2.5 0 0 1-5 0A2.5 2.5 0 0 1 2 8z"/><path d="M9.5 21v-6h5v6"/>'),
   helado: svgI('<path d="M7 10a5 5 0 0 1 10 0"/><path d="M6.5 10h11L12 21z"/>'),
   mastercard: '<i class="ic-mc" aria-hidden="true"></i>',
@@ -452,6 +453,7 @@ const RUTAS = [
   { re: /^#\/productos$/, v: vistaProductos, nav: 'productos', miga: 'Reportes / <b>Productos</b>' },
   { re: /^#\/analisis$/, v: vistaAnalisis, nav: 'analisis', miga: 'Reportes / <b>Análisis</b>' },
   { re: /^#\/comparables$/, v: vistaComparables, nav: 'comparables', miga: 'Reportes / <b>Locales comparables</b>' },
+  { re: /^#\/personal$/, v: vistaPersonal, nav: 'personal', miga: 'Reportes / <b>Personal</b>' },
   { re: /^#\/clima$/, v: vistaClima, nav: 'clima', miga: 'Reportes / <b>Clima</b>' },
   { re: /^#\/(?:cobros|caja|gastos|z)$/, v: vistaCobros, nav: 'cobros', miga: 'Reportes / <b>Medios de cobro</b>' },   // las direcciones viejas llevan acá
   { re: /^#\/mastercard$/, v: vistaMastercard, nav: 'mastercard', miga: 'Reportes / <b>Mastercard</b>' },
@@ -477,6 +479,7 @@ function shell(ruta) {
         ${S.region === 'AR' ? it('comparables', 'comparables', 'Locales comparables') : ''}
         ${esShares() ? `${it('productos', 'helado', 'Productos')}
         ${it('analisis', 'analisis', 'Análisis')}
+        ${it('personal', 'personal', 'Personal')}
         ${it('cobros', 'caja', 'Medios de cobro')}
         ${S.region === 'AR' ? it('mastercard', 'mastercard', 'Mastercard') : ''}
         ${it('clima', 'clima', 'Clima')}` : it('clima', 'clima', 'Clima')}
@@ -500,7 +503,7 @@ function shell(ruta) {
       <a href="#/periodo" class="${a === 'periodo' ? 'activo' : ''}">${ICO.calendar}Comparar</a>
       ${esShares() ? `<a href="#/productos" class="${a === 'productos' ? 'activo' : ''}">${ICO.helado}Productos</a>
       <a href="#/cobros" class="${a === 'cobros' ? 'activo' : ''}">${ICO.caja}Cobros</a>
-      <a href="#" id="m-mas" class="${['meses', 'analisis', 'clima', 'mastercard', 'comparables'].includes(a) ? 'activo' : ''}">${ICO.mas}Más</a>` : `<a href="#/meses" class="${a === 'meses' ? 'activo' : ''}">${ICO.chart}Mes a mes</a><a href="#/clima" class="${a === 'clima' ? 'activo' : ''}">${ICO.clima}Clima</a>`}
+      <a href="#" id="m-mas" class="${['meses', 'analisis', 'clima', 'mastercard', 'comparables', 'personal'].includes(a) ? 'activo' : ''}">${ICO.mas}Más</a>` : `<a href="#/meses" class="${a === 'meses' ? 'activo' : ''}">${ICO.chart}Mes a mes</a><a href="#/clima" class="${a === 'clima' ? 'activo' : ''}">${ICO.clima}Clima</a>`}
     </nav>`;
 }
 
@@ -554,7 +557,7 @@ async function router() {
   $('#b-actualizar').onclick = actualizar;
   const mm = $('#m-mas');
   if (mm) mm.onclick = (e) => { e.preventDefault(); modal(`<h2 style="margin-bottom:12px">Más secciones</h2><div class="mas-lista">${S.region === 'AR' ? `<a href="#/comparables">${ICO.comparables}Locales comparables</a>` : ''}
-      <a href="#/analisis">${ICO.analisis}Análisis</a><a href="#/clima">${ICO.clima}Clima</a><a href="#/meses">${ICO.chart}Mes a mes</a>${S.region === 'AR' ? `<a href="#/mastercard">${ICO.mastercard}Mastercard</a>` : ''}
+      <a href="#/personal">${ICO.personal}Personal</a><a href="#/analisis">${ICO.analisis}Análisis</a><a href="#/clima">${ICO.clima}Clima</a><a href="#/meses">${ICO.chart}Mes a mes</a>${S.region === 'AR' ? `<a href="#/mastercard">${ICO.mastercard}Mastercard</a>` : ''}
       ${esAdmin() ? `<a href="#/config">${ICO.gear}Configuración</a>` : ''}<a href="#/guia">${ICO.libro}Guía de uso</a></div>`, { alMontar: (el, cerrar) => $$('a', el).forEach(x => x.addEventListener('click', () => cerrar())) }); };
   $('#b-tema').onclick = alternarTema;
   const bg = $('#buscar-global');
@@ -700,7 +703,7 @@ function rutasDe(region) {
   const q = (ruta, [d, h]) => `/api/${ruta}?region=${region}&desde=${d}&hasta=${h}${ruta === 'analisis' ? '&detalle=1' : ''}`;
   const pre = ['7', 'mesant', 'mes', 'ayer', 'sem', 'semant'];
   out.push([urlClimaDatos(region), 10], [urlMeses(region), 10]);
-  if (R.shares) { ['productos', 'analisis'].forEach(v => out.push([q(v, presetRango('7', u)), 10])); out.push(['/api/cobros?region=' + region, 10]); }
+  if (R.shares) { ['productos', 'analisis'].forEach(v => out.push([q(v, presetRango('7', u)), 10])); out.push(['/api/cobros?region=' + region, 10], [urlPersonal(region), 10]); }
   if (region === 'AR') out.push([URL_CMP, 10], ['/api/mastercard?region=AR', 10]);
   out.push([q('periodo', presetRango('mesant', u)), 10]);
   for (const p of [...pre, 'anio']) out.push([q('periodo', presetRango(p, u)), 60]);
@@ -2498,6 +2501,7 @@ async function vistaGuia(el) {
       <p><b>Mes a mes.</b> Venta, tickets y ticket promedio de los últimos 24 meses. <b>Evolución</b> separa los locales de siempre de los que fueron abriendo y muestra todos los locales, mes por mes. <b>Carrera</b> es el ranking de locales de cada mes.</p>
       <p><b>Locales comparables.</b> Solo en Argentina: los locales que también vendían en las mismas fechas del año anterior. Compara tickets, venta en dólares, venta sin inflación y ticket promedio sin inflación, local por local y contra el total de locales, para un día, un mes o cualquier período.</p>
       <p><b>Productos y Análisis.</b> Salen de Shares (todas las regiones menos Estados Unidos): qué se vende, cuánto y dónde. Arriba se elige el período y si mirar propios, franquicias o todos.</p>
+      <p><b>Personal.</b> Cuántas personas ficharon por día en cada local contra los tickets de ese día: tickets por persona y por hora trabajada, comparados con el promedio de los locales parecidos (a la calle o en un shopping). No muestra nombres.</p>
       <p><b>Medios de cobro.</b> Qué parte de la venta entró con cada medio, en los últimos 24 meses y en cada local. Cuanto más grande la bocha, más pesa ese medio.</p>
       <p><b>Mastercard.</b> Los cuartos y kilos de regalo del acuerdo con Mastercard, por local y por día, con lo que corresponde cobrarle. En la caja salen a un centavo: por eso ese importe se muestra aparte y no se suma en las demás pantallas. Se actualiza cuatro veces por día, con las ventas hasta el día anterior.</p>
       <p><b>Clima.</b> Cuánto cambia la venta en los días de lluvia o de calor, contra un día habitual de cada local. Usa el clima medido en la estación más cercana. El pronóstico de los próximos días se muestra aparte.</p>
@@ -2766,6 +2770,142 @@ async function vistaComparables(el) {
     bajarCSV([[`Locales comparables, Argentina: ${fmtF(E.desde)} al ${fmtF(E.hasta)} contra ${fmtF(espejoC(E.desde, semana()))} al ${fmtF(espejoC(E.hasta, semana()))}`], [],
       ['Local', 'Tipo', 'Tickets', 'Tickets año anterior', 'Tickets, variación %', 'Venta ($)', 'Venta año anterior ($)', 'Venta (USD)', 'Venta año anterior (USD)', 'Venta en USD, variación %', 'Venta año anterior a precios de este año ($)', 'Venta sin inflación, variación %', 'Ticket promedio ($)', 'Ticket promedio año anterior a precios de este año ($)', 'Ticket promedio sin inflación, variación %'],
       ...[...xs].sort((a, b) => a.n.localeCompare(b.n, 'es')).map(x => c(x.n, x.g, x.z)), ...(xs.length ? [c('Total comparables', '', T)] : []), c('Total de todos los locales', '', G0)], `locales-comparables-${E.desde}-al-${E.hasta}.csv`);
+  };
+  pintar();
+}
+
+// ---------------------------------------------------------------------------
+//  2.9.0: PERSONAL (fichadas contra tickets). La API manda, por local y por día, tickets, personas y horas; la cuenta se hace acá.
+// ---------------------------------------------------------------------------
+const urlPersonal = (region = S.region) => `/api/personal?region=${region}`;
+const PE_DIAS_MIN = 0.7;   // parte de los días con venta en que el local tiene que tener fichadas para poder compararse
+const pe1 = (v) => v == null || !isFinite(v) ? '—' : v.toLocaleString('es-AR', { maximumFractionDigits: 1, minimumFractionDigits: 1 });
+const PE_MED = {
+  p: { n: 'Tickets por persona', d: 'Tickets del día dividido por las personas que ficharon', f: (z) => z.P ? z.T / z.P : null, t: num, sg: true },
+  h: { n: 'Tickets por hora trabajada', d: 'Tiene en cuenta que no todos los turnos duran lo mismo', f: (z) => z.M ? z.T / (z.M / 60) : null, t: pe1, sg: true },
+  c: { n: 'Personas por día', d: 'Promedio de cada local', f: (z) => z.D ? z.P / z.D : null, t: pe1 },
+  x: { n: 'Horas por persona', d: 'Horas que trabajó cada una por día', f: (z) => z.P ? z.M / 60 / z.P : null, t: pe1 },
+};
+const PE_ZONA = { calle: 'a la calle', shopping: 'en un shopping', aparte: 'caso aparte' };
+const peCero = () => ({ T: 0, P: 0, M: 0, X: 0, S: 0, D: 0, V: 0 });
+// Solo cuentan los días que tienen las dos cosas: tickets y fichadas
+function peSumar(l, i0, i1, pasa = null) {
+  const z = peCero();
+  for (let i = i0; i <= i1; i++) { if (pasa && !pasa(i)) continue; if (l.t[i]) z.V++; if (!l.t[i] || !l.p[i]) continue; z.D++; z.T += l.t[i]; z.P += l.p[i]; z.M += l.m[i]; z.X += l.x[i]; z.S += l.s[i]; }
+  return z;
+}
+const peTotal = (zs) => zs.reduce((a, z) => { for (const k in a) a[k] += z[k]; return a; }, peCero());
+
+async function vistaPersonal(el) {
+  const cab = '<div class="encabezado"><div><h1>Personal</h1></div></div>';
+  if (!esShares()) { el.innerHTML = cab + '<div class="panel"><div class="vacio"><span class="grande">Esta región no tiene fichadas</span>Las fichadas salen de Shares: para verlas, elegí otra región arriba a la derecha.</div></div>'; return; }
+  const R = await api(urlPersonal()), u = R.ultimo_dia, conF = (R.locales || []).some(l => l.p.some(Boolean));
+  if (!u || !conF) { el.innerHTML = cab + `<div class="panel"><div class="vacio"><span class="grande">${R.faltan ? 'Las fichadas se están cargando' : 'Todavía no hay fichadas cargadas'}</span>${R.faltan ? 'La primera carga desde Shares lleva unas horas. La pantalla se completa sola.' : 'Ningún local de esta región ficha en Shares.'}</div></div>`; return; }
+  const d0 = Date.parse(R.desde + 'T12:00:00Z') / 864e5, ix = (f) => Math.round(Date.parse(f + 'T12:00:00Z') / 864e5 - d0), fe = (i) => sumarDiasF(R.desde, i), dow = Array.from({ length: ix(u) + 1 }, (_, i) => diaSemIdx(fe(i)));
+  const E = S.per && S.per.region === S.region ? S.per : (S.per = { region: S.region, preset: 'mes', desde: '', hasta: '', tipo: '', zona: '', met: 'p', q: '', todos: false });
+  if (E.preset) [E.desde, E.hasta] = cmpPreset(E.preset, u);
+  if (E.desde < R.desde) E.desde = R.desde; if (E.hasta > u) E.hasta = u; if (E.desde > E.hasta) E.desde = E.hasta;
+  const meses = listaMesesF(R.desde.slice(0, 7), u.slice(0, 7)), finM = (k) => finDeMesF(k) > u ? u : finDeMesF(k);
+  const mesElegido = () => E.desde.slice(8) === '01' && E.hasta === finM(E.desde.slice(0, 7)) ? E.desde.slice(0, 7) : '';
+  const hayShopping = R.locales.some(l => l.z === 'shopping'), hayAparte = R.locales.some(l => l.z === 'aparte');
+  el.innerHTML = `<div class="encabezado"><div><h1>Personal</h1><p id="pe-sub"></p></div><div class="acciones"><button class="btn" id="b-csv">${ICO.download}Bajar a Excel</button></div></div>
+    <div class="panel" style="margin-bottom:16px"><div class="filtros">
+      <div class="sh-fila"><div class="seg seg-f" id="cp-pre" style="margin:0">${CMP_PRE.map(([v, x]) => `<button type="button" data-p="${v}">${x}</button>`).join('')}</div><button type="button" class="sh-limpiar" id="cp-lim">${ICO.x}Limpiar filtros</button></div>
+      <div class="sh-fila cp-fila">${mesHtml('cp-mes')}${rangoHtml('cp-rg')}
+        ${hayShopping ? `<div class="campo cp-seg"><span class="lbl-campo">Ubicación</span><div class="seg seg-f" id="pe-zona" style="margin:0">${[['', 'Todas'], ['calle', 'A la calle'], ['shopping', 'Shopping']].map(([v, x]) => `<button type="button" data-z="${v}">${x}</button>`).join('')}</div></div>` : ''}
+        <div class="campo cp-seg"><span class="lbl-campo">Tipo de local</span><div class="seg seg-f" id="cp-tipo" style="margin:0">${TIPOS_LOC.map(([v, x]) => `<button type="button" data-t="${v}">${x}</button>`).join('')}</div></div></div></div></div>
+    ${R.faltan ? `<p class="pe-carga">${ICO.info}<span>Las fichadas se están cargando: faltan ${num(R.faltan)} lecturas de los últimos dos meses. Los números de esta pantalla se completan solos.</span></p>` : ''}
+    <p class="cp-lec pe-lec" id="cp-lec"></p><div class="cp-cards pe-cards" id="cp-cards" role="group" aria-label="Elegir la medida"></div>
+    <section class="panel cb-loc"><div class="cl-tit"><h2>Qué días sobra o falta gente</h2><p>Promedio de cada día de la semana en los locales elegidos.</p></div><div class="pe-sem" id="pe-sem"></div></section>
+    <section class="panel cb-loc"><div class="cl-tit con"><div><h2 id="cp-lt"></h2><p id="cp-ls"></p></div><div class="cp-acc"><label class="tl-buscar">${ICO.search}<input type="search" id="cp-q" placeholder="Buscar local" aria-label="Buscar local" value="${esc(E.q)}"></label></div></div><div id="cp-lista" class="pe-lista"></div></section>
+    ${hayAparte ? `<section class="panel cb-loc" id="pe-ap-s"><div class="cl-tit"><h2>Casos aparte</h2><p>Tienen salón, cocina u otro personal que ficha en el mismo local. No entran en los promedios ni en la lista de arriba.</p></div><div id="pe-ap" class="pe-lista"></div></section>` : ''}
+    <section class="panel cb-loc" id="pe-fu-s"><div class="cl-tit"><h2 id="cp-ft"></h2><p>Vendieron en este período, pero en Shares no hay fichadas o hay muy pocas. No entran en los promedios.</p></div><div class="cp-fuera" id="cp-fuera"></div></section>
+    <section class="panel cb-loc cp-notas"><div class="cl-tit"><h2>Cómo se calcula</h2></div>
+      <p><b>Personas.</b> Quienes ficharon la entrada ese día en ese local. Si una persona entra, sale y vuelve, cuenta una sola vez. Quien no ficha no aparece: un número muy alto de tickets por persona puede ser eso.</p>
+      <p><b>Horas.</b> Las horas trabajadas que informa Shares. Cuando falta marcar la salida, o el turno da más de 16 horas, se toma la duración promedio de los turnos de ese local.</p>
+      <p><b>Días que se cuentan.</b> Los que tienen ventas y fichadas. Un local entra en la comparación si tiene fichadas en al menos el 70% de los días en que vendió.</p>
+      <p><b>Locales parecidos.</b> ${hayShopping ? 'Un local a la calle se compara con el promedio de los que están a la calle, y uno de shopping con los de shopping.' : 'Cada local se compara con el promedio de todos los de la región.'} Un número bajo no siempre es gente de más: un local chico necesita un mínimo de personas para abrir.</p>
+      <p><b>Desde cuándo.</b> Hay fichadas desde el ${fmtF(R.desde)}.${R.faltan_atras ? ' Los meses más viejos se siguen cargando por la noche.' : ''}</p></section>`;
+  const cMes = conectarMes($('#cp-mes', el), { valor: mesElegido, meses, elegir: (k) => cambiar({ preset: '', desde: k + '-01', hasta: finM(k), todos: false }) });
+  const cRg = conectarRango($('#cp-rg', el), { valor: () => [E.desde, E.hasta], min: R.desde, max: u, elegir: (d, h) => cambiar({ preset: '', desde: d, hasta: h, todos: false }) });
+  let i0, i1, si, ap, no, T, REF;
+  const perTxt = () => { const m = mesElegido(); return m ? `${nomMesMay(m)}${E.hasta === finDeMesF(m) ? '' : ` (al ${+E.hasta.slice(8)})`}` : E.desde === E.hasta ? `${fmtF(E.desde)}` : `${fmtF(E.desde)} al ${fmtF(E.hasta)}`; };
+  const calcular = () => {
+    i0 = ix(E.desde); i1 = ix(E.hasta); si = []; ap = []; no = []; const ref = {};
+    for (const l of R.locales) {
+      const z = peSumar(l, i0, i1); if (!z.V) continue; const x = { l, z };
+      if (l.z === 'aparte') { if (z.D && (!E.tipo || l.g === E.tipo)) ap.push(x); continue; }
+      const ok = z.D && z.D >= z.V * PE_DIAS_MIN; if (ok) (ref[l.z] ||= []).push(z);
+      if ((E.tipo && l.g !== E.tipo) || (E.zona && l.z !== E.zona)) continue;
+      (ok ? si : no).push(x);
+    }
+    REF = Object.fromEntries(Object.entries(ref).map(([k, zs]) => [k, peTotal(zs)])); T = peTotal(si.map(x => x.z));
+  };
+  const difDe = (x, m = E.met) => { const r = REF[x.l.z] && PE_MED[m].f(REF[x.l.z]), v = PE_MED[m].f(x.z); return r && v != null ? v / r - 1 : null; };
+  const filtros = () => {
+    $$('#cp-pre button', el).forEach(b => b.classList.toggle('on', b.dataset.p === E.preset)); $$('#cp-tipo button', el).forEach(b => b.classList.toggle('on', b.dataset.t === E.tipo)); $$('#pe-zona button', el).forEach(b => b.classList.toggle('on', b.dataset.z === E.zona));
+    cMes.poner(); cRg.poner(); $('#cp-lim', el).hidden = E.preset === 'mes' && !E.tipo && !E.zona;
+  };
+  const arriba = () => {
+    const n = si.length, M = PE_MED;
+    $('#pe-sub', el).textContent = `${perTxt()}. ${num(n)} de ${num(n + no.length)} locales tienen las fichadas completas.`;
+    $('#cp-lec', el).textContent = n ? `En cada local ficharon ${pe1(M.c.f(T))} personas por día y salieron ${num(M.p.f(T))} tickets por cada una.` : 'Ningún local tiene fichadas completas con estos filtros.';
+    const pie = { p: `${num(T.T)} tickets`, h: `${num(T.M / 60)} horas trabajadas`, c: `${num(n)} ${n === 1 ? 'local' : 'locales'}`, x: T.X ? `${num(T.X / 60)} horas extras` : 'Sin horas extras' };
+    $('#cp-cards', el).innerHTML = Object.entries(M).map(([m, o]) => `<button type="button" class="${E.met === m ? 'on' : ''}" data-m="${m}" aria-pressed="${E.met === m}"><span>${o.n}</span><strong>${n ? o.t(o.f(T)) : '—'}</strong><small>${n ? pie[m] : 'Sin fichadas'}</small></button>`).join('');
+  };
+  // Dos filas de barras con la misma base: cuánta gente hubo y cuántos tickets por persona salieron. xs: [{ e: etiqueta, z, t: detalle }]
+  const doble = (xs) => {
+    const c = xs.map(x => PE_MED.c.f(x.z)), p = xs.map(x => PE_MED.p.f(x.z)), mc = Math.max(1, ...c.map(v => v || 0)), mp = Math.max(1, ...p.map(v => v || 0)), tz = peTotal(xs.map(x => x.z)), pm = PE_MED.p.f(tz) || 0, denso = xs.length > 16;
+    const fila = (vs, mx, cl, f, linea) => `<div class="pe-g${denso ? ' denso' : ''}" style="--n:${xs.length}">${vs.map((v, i) => `<span title="${esc(xs[i].t)}"><b>${v == null ? '' : f(v)}</b><i class="${v == null ? '' : linea && v < linea * 0.85 ? cl + ' bajo' : cl}" style="height:${v == null ? 0 : Math.max(2, v / mx * 100).toFixed(1)}%"></i></span>`).join('')}${linea ? `<s style="bottom:${(linea / mx * 96).toFixed(1)}px"></s>` : ''}</div>`;
+    return `<h3>Personas por día</h3>${fila(c, mc, 'a', (v) => Number.isInteger(v) ? num(v) : pe1(v))}<h3>Tickets por persona</h3>${fila(p, mp, 'g', num, pm)}<div class="pe-e${denso ? ' denso' : ''}" style="--n:${xs.length}">${xs.map(x => `<small>${x.e}</small>`).join('')}</div>
+      <div class="g-ley cp-ley"><span><i class="g"></i>Tickets por persona</span><span><i class="p"></i>Más de 15% por debajo del promedio</span><span><i class="ln"></i>Promedio: ${num(pm)}</span></div>`;
+  };
+  const semana = () => {
+    const xs = DIAS_SEM.map((d, k) => { const z = peTotal(si.map(x => peSumar(x.l, i0, i1, (i) => dow[i] === k))); return { e: `<span class="lg">${d[0].toUpperCase() + d.slice(1)}</span><span class="ct">${d.slice(0, 2)}</span>`, z, t: z.P ? `${d}: ${pe1(PE_MED.c.f(z))} personas por local, ${num(PE_MED.p.f(z))} tickets por persona` : `${d}: sin datos en este período` }; });
+    $('#pe-sem', el).innerHTML = si.length ? doble(xs) : '<div class="vacio">Sin datos con estos filtros.</div>';
+  };
+  const filaHtml = (x, esc0, tot) => { const o = PE_MED[E.met], v = o.f(x.z), r = REF[x.l?.z] && o.f(REF[x.l.z]), w = tot ? null : difDe(x), cl = o.sg ? (w >= 0 ? 'g' : 'p') : 'a', tag = tot ? 'div' : 'button type="button"';
+    return `<${tag} class="cp-f${tot ? ' tot' : ''}" ${tot ? '' : `data-local="${esc(x.l.n)}"`}><span class="n">${esc(tot || x.l.n)}</span><span class="r"><b>${o.t(v)}</b></span><span class="r a">${r && x.l.z !== 'aparte' ? o.t(r) : ''}</span><span class="cp-b">${w == null || !esc0 ? '' : `<u style="left:${esc0(0)}%"></u><i class="${cl}" style="left:${Math.min(esc0(0), esc0(w))}%;width:max(2px,${Math.abs(esc0(w) - esc0(0))}%)"></i>`}</span><strong class="${w == null || !o.sg ? '' : cmpSigno(w)}">${w == null ? '' : cmpPct(w)}</strong></${tot ? 'div' : 'button'}>`; };
+  const lista = () => {
+    const o = PE_MED[E.met], q = sinTilde(E.q), ord = [...si].sort((a, b) => (o.sg ? difDe(b) - difDe(a) : 0) || o.f(b.z) - o.f(a.z)).filter(x => !q || sinTilde(x.l.n).includes(q));
+    $('#cp-lt', el).textContent = 'Local por local: ' + o.n.toLowerCase(); $('#cp-ls', el).textContent = `${o.d}. La barra compara con el promedio de los locales parecidos. Tocá un local para ver sus días.`;
+    const ws = ord.map(x => Math.max(-1, Math.min(1.2, difDe(x) || 0))), hi = Math.max(0.05, ...ws), lo = Math.min(-0.05, ...ws), px = (v) => (Math.max(lo, Math.min(hi, v)) - lo) / (hi - lo) * 100;
+    const corta = !E.todos && !q && ord.length > 24, partes = corta ? [ord.slice(0, 10), ord.slice(10, -10), ord.slice(-10)] : [ord], fn = (x) => filaHtml(x, px);
+    const cuerpo = partes.map((p, i) => i === 1 ? `<button type="button" class="cp-mas" data-todos>Ver los ${num(p.length)} locales del medio</button><div class="cp-med" hidden>${p.map(fn).join('')}</div>` : p.map(fn).join('')).join('');
+    $('#cp-lista', el).innerHTML = !si.length ? '<div class="vacio">Ningún local tiene fichadas completas con estos filtros.</div>' : !ord.length ? '<div class="vacio">Ningún local con fichadas completas coincide con la búsqueda.</div>'
+      : `<div class="cp-f cab"><span>Local</span><span class="r">Este local</span><span class="r a">Parecidos</span><span></span><strong>Diferencia</strong></div>${q ? '' : filaHtml({ z: T }, null, 'Promedio')}${cuerpo}${E.todos && !q && ord.length > 24 ? '<button type="button" class="cp-mas" data-menos>Ver solo los extremos</button>' : ''}`;
+    if ($('#pe-ap', el)) { $('#pe-ap-s', el).hidden = !ap.length || !!E.zona; $('#pe-ap', el).innerHTML = [...ap].sort((a, b) => a.l.n.localeCompare(b.l.n, 'es')).map(x => filaHtml(x, null)).join(''); }
+  };
+  const fuera = () => {
+    $('#pe-fu-s', el).hidden = !no.length; $('#cp-ft', el).textContent = `${num(no.length)} ${no.length === 1 ? 'local queda' : 'locales quedan'} afuera de la comparación`;
+    $('#cp-fuera', el).innerHTML = [...no].sort((a, b) => b.z.D - a.z.D || a.l.n.localeCompare(b.l.n, 'es')).map(x => `<div><span title="${esc(x.l.n)}">${esc(x.l.n)}</span><small>${x.z.D ? `fichadas en ${num(x.z.D)} de ${num(x.z.V)} días` : 'sin fichadas'}</small></div>`).join('');
+  };
+  const pintar = () => { calcular(); filtros(); arriba(); semana(); lista(); fuera(); filtrarLocales(); };
+  const cambiar = (x) => { Object.assign(E, x); pintar(); };
+  const verLocal = (n) => {
+    const x = [...si, ...ap].find(q => q.l.n === n); if (!x) return; const l = x.l, z = x.z, a = Math.max(i0, i1 - 30), xs = [];
+    for (let i = a; i <= i1; i++) { const q = peSumar(l, i, i), f = fe(i); xs.push({ e: `<span>${DIAS_SEM[dow[i]][0]}</span><span>${+f.slice(8)}</span>`, z: q, t: `${DIAS_SEM[dow[i]]} ${fmtF(f)}: ${l.t[i] ? num(l.t[i]) + ' tickets' : 'sin ventas'}, ${l.p[i] ? `${num(l.p[i])} personas, ${pe1(l.m[i] / 60)} horas` : 'sin fichadas'}` }); }
+    const dif = l.z === 'aparte' ? null : difDe(x, 'p'), H = l.h, hs = H ? [...Array(24).keys()].map(k => (k + 6) % 24).filter((k, _, t) => H[0][k] >= 0.1 || H[1][k] >= 0.1) : [], mh = Math.max(1, ...hs.flatMap(k => [H[0][k], H[1][k]]));
+    const ph = hs.length ? hs.slice(0, hs.length) : [];
+    modal(`<div class="cp-loc pe-loc"><h2>${esc(n)}</h2><p>${l.g === 'Propios' ? 'Local propio' : 'Franquicia'}${hayShopping ? ', ' + PE_ZONA[l.z] : ''}. ${esc(perTxt())}.${dif == null ? '' : ` Salen <b class="${cmpSigno(dif)}">${pctN(dif)} ${dif >= 0 ? 'más' : 'menos'}</b> tickets por persona que en los locales parecidos.`}</p>
+      <div class="cp-k">${Object.values(PE_MED).map(o => `<div><span>${o.n}</span><strong>${o.t(o.f(z))}</strong></div>`).join('')}</div>
+      <div class="pe-sem">${doble(xs)}</div>${i1 - i0 > 30 ? '<p class="pe-nota">Se muestran los últimos 31 días del período.</p>' : ''}
+      ${ph.length ? `<h3>Personas a la vez, hora por hora</h3><div class="g-ley cp-ley"><span><i class="a"></i>Lunes a jueves</span><span><i class="g"></i>Viernes a domingo</span></div><div class="pe-h" style="--n:${ph.length}">${ph.map(k => `<span title="${k} a ${(k + 1) % 24} h: ${pe1(H[0][k])} personas de lunes a jueves, ${pe1(H[1][k])} de viernes a domingo"><span><i class="a" style="height:${(H[0][k] / mh * 100).toFixed(1)}%"></i><i class="g" style="height:${(H[1][k] / mh * 100).toFixed(1)}%"></i></span><small>${k}</small></span>`).join('')}</div><p class="pe-nota">Promedio de las últimas 8 semanas. El punto más alto es de ${pe1(mh)} personas a la vez.</p>` : ''}
+      <p class="pe-nota">${z.X ? `${num(z.X / 60)} horas extras en el período. ` : ''}${z.S ? `${num(z.S)} ${z.S === 1 ? 'fichada' : 'fichadas'} sin salida marcada.` : 'Todas las fichadas tienen la salida marcada.'}</p>
+      <div class="acciones" style="justify-content:flex-end"><a class="btn" href="#/local/${encodeURIComponent(n)}" id="cp-ir">Ver la ficha del local${ICO.arrow}</a></div></div>`, { ancho: true, foco: false, alMontar: (c, cerrar) => { $('#cp-ir', c).onclick = () => cerrar(); } });
+  };
+  $('#cp-pre', el).onclick = (e) => { const b = e.target.closest('[data-p]'); if (!b) return; const [d, h] = cmpPreset(b.dataset.p, u); cambiar({ preset: b.dataset.p, desde: d < R.desde ? R.desde : d, hasta: h, todos: false }); };
+  $('#cp-tipo', el).onclick = (e) => { const b = e.target.closest('[data-t]'); if (b) cambiar({ tipo: b.dataset.t, todos: false }); };
+  if ($('#pe-zona', el)) $('#pe-zona', el).onclick = (e) => { const b = e.target.closest('[data-z]'); if (b) cambiar({ zona: b.dataset.z, todos: false }); };
+  $('#cp-lim', el).onclick = () => { const [d, h] = cmpPreset('mes', u); cambiar({ preset: 'mes', desde: d < R.desde ? R.desde : d, hasta: h, tipo: '', zona: '', todos: false }); };
+  $('#cp-cards', el).onclick = (e) => { const b = e.target.closest('[data-m]'); if (b) cambiar({ met: b.dataset.m }); };
+  $('#cp-q', el).oninput = (e) => { E.q = e.target.value.trim(); lista(); filtrarLocales(); };
+  $('#cp-lista', el).onclick = (e) => { const t = e.target; if (t.closest('[data-todos]')) { E.todos = true; lista(); return filtrarLocales(); } if (t.closest('[data-menos]')) { E.todos = false; lista(); return filtrarLocales(); } const l = t.closest('[data-local]'); if (l) verLocal(l.dataset.local); };
+  if ($('#pe-ap', el)) $('#pe-ap', el).onclick = (e) => { const l = e.target.closest('[data-local]'); if (l) verLocal(l.dataset.local); };
+  $('#b-csv', el).onclick = () => {
+    const c = (x, est) => [x.l.n, x.l.g, x.l.z === 'aparte' ? 'Caso aparte' : x.l.z === 'shopping' ? 'Shopping' : 'A la calle', est, x.z.V, x.z.D, x.z.T, x.z.P, csvNum(x.z.M / 60, 1), csvNum(x.z.X / 60, 1), x.z.S, csvNum(PE_MED.c.f(x.z), 1), csvNum(PE_MED.p.f(x.z), 1), csvNum(PE_MED.h.f(x.z), 1), csvNum(PE_MED.x.f(x.z), 1), x.l.z === 'aparte' || est !== 'Completas' ? '' : csvNum(difDe(x, 'p') * 100, 1)];
+    bajarCSV([[`Personal, ${reg().nombre}: ${fmtF(E.desde)} al ${fmtF(E.hasta)}`], [], ['Local', 'Tipo', 'Ubicación', 'Fichadas', 'Días con venta', 'Días con fichadas', 'Tickets de esos días', 'Personas (suma de los días)', 'Horas trabajadas', 'Horas extras', 'Fichadas sin salida', 'Personas por día', 'Tickets por persona', 'Tickets por hora trabajada', 'Horas por persona', 'Tickets por persona contra los parecidos, %'],
+      ...[...si.map(x => c(x, 'Completas')), ...ap.map(x => c(x, 'Completas')), ...no.map(x => c(x, 'Incompletas'))].sort((a, b) => a[0].localeCompare(b[0], 'es'))], `personal-${E.desde}-al-${E.hasta}.csv`);
   };
   pintar();
 }
