@@ -85,7 +85,7 @@ function redibujoSuave(dibujar) {
    - GET /api/marcas dice qué región cambió: si no cambió nada, no se vuelve a pedir nada.
    - precargarTodo() trae de fondo las pantallas, los períodos y las regiones que se pueden tocar. */
 const RAPIDAS = /^\/api\/(?!detalle)/;   // el detalle para Excel se pide siempre
-const RAPIDA_FRESCA_MS = 15000, GUARDADO_VERSION = 'v2';   // subir la versión si cambia la forma de lo que manda la API
+const RAPIDA_FRESCA_MS = 15000, GUARDADO_VERSION = 'v3';   // subir la versión si cambia la forma de lo que manda la API
 const GUARDADO = new Map();      // ruta -> { at, m (marca), txt }
 const ANTERIORES = new Set();   // rutas que el servicio contestó con lo anterior mientras calcula lo nuevo
 const EN_CURSO = new Map();      // ruta -> pedido en viaje (no se pide dos veces lo mismo)
@@ -148,7 +148,7 @@ function traer(path) {
   const p = apiRed(path).then(d => {
     const vieja = ANTERIORES.delete(path), txt = JSON.stringify(d), antes = GUARDADO.get(path), x = { at: Date.now(), m: vieja ? null : m, txt };
     if (vieja) setTimeout(() => traer(path).catch(() => null), 6000);
-    GUARDADO.set(path, x); anotarUltimo(path, txt); escribirGuardado(path, x);
+    if (d && d.region !== S.region) seguirMoneda(d); GUARDADO.set(path, x); anotarUltimo(path, txt); escribirGuardado(path, x);
     if (antes && antes.txt !== txt && USADAS.has(path)) { clearTimeout(rapidaRedibujo); rapidaRedibujo = setTimeout(() => redibujoSuave(() => router()), 150); }
     return txt;
   }).finally(() => EN_CURSO.delete(path));
@@ -170,11 +170,11 @@ async function api(path, opts = {}) {
   if (opts.raw || !RAPIDAS.test(path)) return apiRed(path, opts);
   if (!opts.aparte) USADAS.add(path);
   const c = GUARDADO.get(path);
-  if (c) { if (!alDia(path, c)) traer(path).catch(() => { /* sin conexión: queda lo guardado */ }); return JSON.parse(c.txt); }   // copia nueva: las pantallas le agregan cosas
+  if (c) { if (!alDia(path, c)) traer(path).catch(() => { /* sin conexión: queda lo guardado */ }); return seguirMoneda(JSON.parse(c.txt)); }   // copia nueva: las pantallas le agregan cosas
   const cerca = parecida(path);
   if (cerca) { GUARDADO.set(path, { at: 0, m: null, txt: cerca }); traer(path).catch(() => GUARDADO.delete(path)); return JSON.parse(cerca); }
   pedidosAlaVista++;
-  try { return JSON.parse(await traer(path)); } finally { pedidosAlaVista--; }
+  try { return seguirMoneda(JSON.parse(await traer(path))); } finally { pedidosAlaVista--; }
 }
 // Qué región recibió datos nuevos desde la última vez (una consulta mínima, cada minuto y medio con la app a la vista)
 async function verMarcas() {
@@ -381,9 +381,12 @@ function ponerRegiones(lista) {
   if (!S.regiones.some(r => r.id === S.region)) S.region = S.regiones[0]?.id || '';
 }
 // 1.6.1: nombre de la moneda para los títulos (antes todo lo que no era euro decía "dólares")
-const NOM_MONEDA = { USD: 'dólares', EUR: 'euros', ARS: 'pesos', UYU: 'pesos uruguayos', CLP: 'pesos chilenos', PYG: 'guaraníes' };
+const NOM_MONEDA = { USD: 'dólares', EUR: 'euros', ARS: 'pesos', UYU: 'pesos uruguayos', CLP: 'pesos chilenos', PYG: 'guaraníes', MAD: 'dirhams' };
 const nomMoneda = () => NOM_MONEDA[reg().moneda] || reg().moneda;
-const SIMBOLO = { USD: 'USD', EUR: '€', ARS: '$', UYU: '$\u00a0UY', CLP: 'CLP$', PYG: '₲' };
+const SIMBOLO = { USD: 'USD', EUR: '€', ARS: '$', UYU: '$\u00a0UY', CLP: 'CLP$', PYG: '₲', MAD: 'MAD' };
+// 2.12.0: cada respuesta dice en qué moneda viene (Uruguay, Chile, Paraguay y Marruecos pasan a USD): el signo sigue siempre a los números que se muestran
+function seguirMoneda(d) { if (!d || !d.region || !d.moneda) return d; const r = S.regiones.find(x => x.id === d.region); if (r && r.moneda !== d.moneda) { r.moneda = d.moneda; const e = document.querySelector(`.soc-op[data-region="${r.id}"] small`); if (e) e.textContent = SIMBOLO[r.moneda] || r.moneda; } return d; }
+const convertida = (id = S.region) => ['UY', 'CL', 'PY', 'MA'].includes(id) && reg().moneda === 'USD';
 const fmtCache = new Map();
 function money(v, { dec = 0 } = {}) {
   if (v == null || isNaN(v)) return '—';
@@ -956,7 +959,7 @@ async function vistaInicio(el) {
   const fuente = { ayer: t.ayer, mes: t.mes, anio: t.anio }[vista];
   const titulos = { ayer: `${diaCorto(u)} ${fechaLarga(u)}`, mes: `${nomMesL}, del 1 al ${diaN}`, anio: `${u.slice(0, 4)}, hasta el ${fechaLarga(u)}` };
   el.innerHTML = `<div class="encabezado"><div><h1>${saludo}${primerNombre ? ', ' + esc(primerNombre) : ''}</h1>
-      <p>Ventas de ${esc(reg().nombre)}${reg().con_iva ? ' (con IVA)' : ''} · último día cargado: <b>${esc(diaCorto(u))} ${esc(fechaLarga(u))}</b> · siempre contra las mismas fechas del año anterior</p></div></div>
+      <p>Ventas de ${esc(reg().nombre)}${reg().con_iva ? convertida() ? ' (con IVA, en USD con la cotización de cada día)' : ' (con IVA)' : ''} · último día cargado: <b>${esc(diaCorto(u))} ${esc(fechaLarga(u))}</b> · siempre contra las mismas fechas del año anterior</p></div></div>
     <div class="in-top">${hero}${lado}</div>
     ${destacado}
     ${rankings}
@@ -1397,7 +1400,7 @@ async function vistaConfig(el) {
 
 
 // ===========================================================================
-//  1.2.0: lo que sale de Shares (Europa, Argentina, Uruguay, Chile y Paraguay)
+//  1.2.0: lo que sale de Shares (Europa, Argentina, Uruguay, Chile, Paraguay y Marruecos)
 //  Productos, Análisis y Medios de cobro. Todo se lee de la base propia de la app.
 // ===========================================================================
 const esShares = () => !!reg().shares;
@@ -1861,13 +1864,13 @@ async function saludShares() {
   const u = s.ultima || {};
   const pend = (s.pendientes || []).reduce((a, x) => a + x.n - (x.fallidas || 0), 0);
   const NOM_T = { cajas: 'cajas', z: 'informes Z', cf: 'caja fuerte', ing: 'ingresos', gas: 'gastos' };
-  const NOM_P = { AR: 'Argentina', ESP: 'España', ITA: 'Italia', U: 'Uruguay', CL: 'Chile', PY: 'Paraguay' };
+  const NOM_P = { AR: 'Argentina', ESP: 'España', ITA: 'Italia', U: 'Uruguay', CL: 'Chile', PY: 'Paraguay', MAR: 'Marruecos' };
   const paises = (s.paises || []).sort((a, b) => Object.keys(NOM_P).indexOf(a.pais) - Object.keys(NOM_P).indexOf(b.pais));
   const tablaPaises = paises.length ? `<div class="cfg-tw" style="margin-top:8px"><table class="cfg-tb"><thead><tr><th>País</th><th class="n">Locales</th><th>Ventas y cobros por día</th><th>Historial</th></tr></thead><tbody>${paises.map(p => `<tr>
       <td><b>${cfgEsc(NOM_P[p.pais] || p.pais)}</b></td><td class="n">${num(p.locales)}</td>
       <td>${p.ventas_desde ? `${fmtF(p.ventas_desde)} al ${fmtF(p.ventas_hasta)}` : '—'}</td>
       <td>${p.pendientes ? `<span class="cfg-b no">Faltan ${num(p.pendientes)}</span>` : '<span class="cfg-b ok">Completo</span>'}</td></tr>`).join('')}</tbody></table></div>` : 'Todavía nada.';
-  return { titulo: 'Shares (Europa, Argentina, Uruguay, Chile y Paraguay)', ultima: u.at, filas: [
+  return { titulo: 'Shares (Europa, Argentina, Uruguay, Chile, Paraguay y Marruecos)', ultima: u.at, filas: [
     { ok: s.configurado, txtNo: 'Falta', t: s.configurado ? 'Conexión con Shares (a través de Facturas)' : 'Falta el enlace con Facturas', det: s.configurado ? 'Se actualiza sola: primero lo de los últimos días y después el historial hacia atrás.' : 'En Cloudflare: ventas-api → Settings → Bindings → Add → Service binding, nombre FACTURAS, Worker facturas-api.' },
     { ok: !u.error && !u.frenado, txtNo: u.error ? 'Error' : 'Frenada', t: u.at ? `Última actualización: ${cfgEsc(fmtFH(u.at))}` : 'Todavía no corrió', det: u.error ? cfgEsc(u.error) : u.at ? (u.plan ? 'Preparó la lista de consultas del día.' : `${num(u.hechas || 0)} consulta${u.hechas === 1 ? '' : 's'} a Shares${u.errores ? ` · ${num(u.errores)} con error` : ''}${u.frenado ? ' · Shares pidió esperar: sigue en la próxima' : ''}.`) : '' },
     ...(s.errores || []).length ? s.errores.map(e => ({ ok: false, txtNo: e.tipo === 'ing' ? 'Falta' : 'Revisar',
@@ -2245,7 +2248,7 @@ const r2 = (x) => Math.round((Number(x) || 0) * 100) / 100;
 const CLIMA_H0 = 11, CLIMA_HORAS = 13, CLIMA_MIN_HORAS = 11, CLIMA_LLUVIA_H = 3, CLIMA_PISO = '2025-01-01';
 const climaNorm = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
 const climaMed = (a) => { if (!a.length) return null; const s = [...a].sort((x, y) => x - y), n = s.length; return n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2; };
-const CLIMA_FERIADOS = { AR: '2025:0101,0303,0304,0324,0402,0417,0418,0501,0502,0525,0616,0620,0709,0815,0817,1012,1121,1124,1208,1225 2026:0101,0216,0217,0323,0324,0402,0403,0501,0525,0615,0620,0709,0710,0817,1012,1109,1123,1207,1208,1225 2027:0101,0208,0209,0324,0325,0326,0402,0501,0525,0620,0621,0709,0816,1011,1120,1208,1225 2028:0101,0228,0229,0324,0402,0413,0414,0501,0525,0617,0620,0709,0821,1016,1120,1208,1225', UY: '2025:0101,0501,0718,0825,1225 2026:0101,0501,0718,0825,1225 2027:0101,0501,0718,0825,1225 2028:0101,0501,0718,0825,1225', CL: '2025:0101,0418,0419,0501,0521,0620,0629,0716,0815,0918,0919,1012,1031,1101,1208,1225 2026:0101,0403,0404,0501,0521,0621,0629,0716,0815,0918,0919,1012,1031,1101,1208,1225 2027:0101,0326,0327,0501,0521,0621,0628,0716,0815,0917,0918,0919,1011,1031,1101,1208,1225 2028:0101,0414,0415,0501,0521,0620,0626,0716,0815,0918,0919,1009,1027,1101,1208,1225', PY: '2025:0101,0303,0417,0418,0420,0501,0514,0515,0616,0815,0929,1208,1225 2026:0101,0301,0402,0403,0405,0501,0514,0515,0612,0622,0815,0929,1208,1225 2027:0101,0301,0325,0326,0328,0501,0514,0515,0612,0620,0815,0929,1208,1225 2028:0101,0301,0413,0414,0416,0501,0514,0515,0612,0620,0815,0929,1208,1225', ES: '2025:0101,0106,0418,0501,0815,1101,1206,1208,1225 2026:0101,0106,0403,0501,0815,1012,1208,1225 2027:0101,0106,0326,0501,1012,1101,1206,1208,1225 2028:0101,0106,0414,0501,0815,1012,1101,1206,1208,1225', IT: '2025:0101,0106,0420,0421,0425,0501,0602,0815,1101,1102,1208,1225,1226 2026:0101,0106,0405,0406,0425,0501,0602,0815,1004,1101,1208,1225,1226 2027:0101,0106,0328,0329,0425,0501,0602,0815,1004,1101,1107,1208,1225,1226 2028:0101,0106,0416,0417,0425,0501,0602,0815,1004,1101,1105,1208,1225,1226', US: '2025:0101,0120,0217,0526,0619,0704,0901,1127,1225 2026:0101,0119,0216,0525,0619,0703,0704,0907,1126,1225 2027:0101,0118,0215,0531,0618,0619,0704,0705,0906,1125,1224,1225,1231 2028:0101,0117,0221,0529,0619,0704,0904,1110,1123,1225' };
+const CLIMA_FERIADOS = { AR: '2025:0101,0303,0304,0324,0402,0417,0418,0501,0502,0525,0616,0620,0709,0815,0817,1012,1121,1124,1208,1225 2026:0101,0216,0217,0323,0324,0402,0403,0501,0525,0615,0620,0709,0710,0817,1012,1109,1123,1207,1208,1225 2027:0101,0208,0209,0324,0325,0326,0402,0501,0525,0620,0621,0709,0816,1011,1120,1208,1225 2028:0101,0228,0229,0324,0402,0413,0414,0501,0525,0617,0620,0709,0821,1016,1120,1208,1225', UY: '2025:0101,0501,0718,0825,1225 2026:0101,0501,0718,0825,1225 2027:0101,0501,0718,0825,1225 2028:0101,0501,0718,0825,1225', CL: '2025:0101,0418,0419,0501,0521,0620,0629,0716,0815,0918,0919,1012,1031,1101,1208,1225 2026:0101,0403,0404,0501,0521,0621,0629,0716,0815,0918,0919,1012,1031,1101,1208,1225 2027:0101,0326,0327,0501,0521,0621,0628,0716,0815,0917,0918,0919,1011,1031,1101,1208,1225 2028:0101,0414,0415,0501,0521,0620,0626,0716,0815,0918,0919,1009,1027,1101,1208,1225', PY: '2025:0101,0303,0417,0418,0420,0501,0514,0515,0616,0815,0929,1208,1225 2026:0101,0301,0402,0403,0405,0501,0514,0515,0612,0622,0815,0929,1208,1225 2027:0101,0301,0325,0326,0328,0501,0514,0515,0612,0620,0815,0929,1208,1225 2028:0101,0301,0413,0414,0416,0501,0514,0515,0612,0620,0815,0929,1208,1225', MA: '2026:1031,1106,1118 2027:0101,0111,0114,0310,0311,0501,0516,0517,0606,0730,0814,0815,0816,0820,0821,1031,1106,1118 2028:0101,0111,0114,0227,0228,0501,0505,0506,0525,0730,0803,0804,0814,0820,0821,1031,1106,1118', ES: '2025:0101,0106,0418,0501,0815,1101,1206,1208,1225 2026:0101,0106,0403,0501,0815,1012,1208,1225 2027:0101,0106,0326,0501,1012,1101,1206,1208,1225 2028:0101,0106,0414,0501,0815,1012,1101,1206,1208,1225', IT: '2025:0101,0106,0420,0421,0425,0501,0602,0815,1101,1102,1208,1225,1226 2026:0101,0106,0405,0406,0425,0501,0602,0815,1004,1101,1208,1225,1226 2027:0101,0106,0328,0329,0425,0501,0602,0815,1004,1101,1107,1208,1225,1226 2028:0101,0106,0416,0417,0425,0501,0602,0815,1004,1101,1105,1208,1225,1226', US: '2025:0101,0120,0217,0526,0619,0704,0901,1127,1225 2026:0101,0119,0216,0525,0619,0703,0704,0907,1126,1225 2027:0101,0118,0215,0531,0618,0619,0704,0705,0906,1125,1224,1225,1231 2028:0101,0117,0221,0529,0619,0704,0904,1110,1123,1225' };
 const climaFer = {};
 function climaFeriados(pais) {
   if (!climaFer[pais]) { climaFer[pais] = new Set(); climaFer[pais].id = Object.keys(climaFer).length - 1; for (const a of (CLIMA_FERIADOS[pais] || '').split(' ')) { const [y, ds] = a.split(':'); for (const d of (ds || '').split(',')) if (d) climaFer[pais].add(Date.UTC(+y, +d.slice(0, 2) - 1, +d.slice(2)) / 864e5); } }
@@ -2306,7 +2309,7 @@ function climaCalcular(ventas, clima, mapa, desde, hasta, region) {
   const secos = pts.filter(x => x.ll === 0 && x.dt != null);
   const temp = [['mfrio', (x) => x.dt < -4], ['frio', (x) => x.dt >= -4 && x.dt < -2], ['normal', (x) => Math.abs(x.dt) <= 2], ['calor', (x) => x.dt > 2 && x.dt <= 4], ['mcalor', (x) => x.dt > 4]].map(([k, fn]) => ({ k, ...res(secos.filter(fn)) }));
   // Por estación del año: más calor o más frío que lo normal no pesa igual en invierno que en verano
-  const sur = !['EUR', 'USA'].includes(region), epoca = (d) => { const m = new Date(d * 864e5).getUTCMonth(); return ['verano', 'otono', 'invierno', 'primavera'][(Math.floor(((m + 1) % 12) / 3) + (sur ? 0 : 2)) % 4]; };
+  const sur = !['EUR', 'USA', 'MA'].includes(region), epoca = (d) => { const m = new Date(d * 864e5).getUTCMonth(); return ['verano', 'otono', 'invierno', 'primavera'][(Math.floor(((m + 1) % 12) / 3) + (sur ? 0 : 2)) % 4]; };
   const epocas = ['invierno', 'primavera', 'verano', 'otono'].map(k => { const q = secos.filter(x => epoca(x.f) === k); return { k, frio: res(q.filter(x => x.dt < -2)), normal: res(q.filter(x => Math.abs(x.dt) <= 2)), calor: res(q.filter(x => x.dt > 2)) }; });
   const extremo = { desde: CLIMA_EXTREMO, ...res(secos.filter(x => x.t >= CLIMA_EXTREMO)) };
   const conLluvia = pts.filter(x => x.ll >= CLIMA_LLUVIA_H);
@@ -2534,12 +2537,13 @@ async function vistaGuia(el) {
       <p><b>Medios de cobro.</b> Qué parte de la venta entró con cada medio, en los últimos 24 meses y en cada local. Cuanto más grande la bocha, más pesa ese medio.</p>
       <p><b>Mastercard.</b> Los cuartos y kilos de regalo del acuerdo con Mastercard, por local y por día, con lo que corresponde cobrarle. En la caja salen a un centavo: por eso ese importe se muestra aparte y no se suma en las demás pantallas. Debajo de cada día figura cuánto representan los regalos sobre la venta. “Evolución del acuerdo” compara lo entregado con el tope de unidades: la estimación de cierre usa el ritmo de los últimos 7 días. Se actualiza cuatro veces por día, con las ventas hasta el día anterior.</p>
       <p><b>Clima.</b> Cuánto cambia la venta en los días de lluvia o de calor, contra un día habitual de cada local. Usa el clima medido en la estación más cercana. El pronóstico de los próximos días se muestra aparte.</p>
-      <p><b>Región.</b> Arriba a la derecha elegís la región (según las sociedades que tengas en el portal). Cada región en su moneda: nunca se mezclan.</p>
+      <p><b>Región.</b> Arriba a la derecha elegís la región (según las sociedades que tengas en el portal). Argentina se ve en pesos, Europa en euros y las demás regiones en USD.</p>
     </div><div class="panel panel-pad guia-txt">
       <h2 style="margin-bottom:10px">De dónde salen los números</h2>
       <p><b>Estados Unidos:</b> el robot del reporte diario lee el Excel de TouchBistro, manda el mail y le pasa los números a esta app.</p>
       <p><b>El resto, de Shares:</b> la app trae sola los cierres de caja de cada local y los guarda (no consulta Shares cada vez que alguien entra). Europa también recibe el robot de los mails como respaldo.</p>
-      <p><b>Venta neta</b> (sin impuestos) en Estados Unidos y Europa (Europa: bruto dividido por 1,10, igual que en el mail). <b>Argentina, Uruguay, Chile y Paraguay:</b> venta bruta, con IVA, como en Shares.</p>
+      <p><b>Venta neta</b> (sin impuestos) en Estados Unidos y Europa (Europa: bruto dividido por 1,10, igual que en el mail). <b>Argentina, Uruguay, Chile, Paraguay y Marruecos:</b> venta bruta, con IVA, como en Shares.</p>
+      <p><b>Uruguay, Chile, Paraguay y Marruecos, en USD:</b> la venta de cada día se divide por la cotización de ese mismo día del banco central de cada país. Los fines de semana y feriados llevan la última anterior. Las variaciones contra el año anterior incluyen, entonces, lo que se movió el tipo de cambio.</p>
       <p><b>Año anterior:</b> misma fecha del calendario (el 5 de marzo contra el 5 de marzo), no el mismo día de la semana. Si al año anterior le faltan días, la variación lleva un <b>*</b>; si no hay ventas para comparar, dice “sin comparable”.</p>
       <p><b>Mismos locales:</b> las variaciones de los totales comparan, mes por mes, solo los locales que ya funcionaban en esas fechas del año anterior. Los que abrieron o reabrieron suman a la venta, pero no a la variación.</p>
     </div></div>
