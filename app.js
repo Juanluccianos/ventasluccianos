@@ -1735,6 +1735,16 @@ function poteTelgopor(c, o) {
     <path d="${cuerpo}" fill="url(#${id})" stroke="#bdb8af" stroke-width="1.5"/><g clip-path="url(#${id}c)" fill="none" stroke="#c4c0b8" stroke-width=".7" opacity=".6">${bolitas}</g>
     <path d="M8 92C8 132 232 132 232 92L232 106C232 147 8 147 8 106Z" fill="url(#${id})" stroke="#bdb8af" stroke-width="1.5" stroke-linejoin="round"/><path d="M8 92A112 31 0 0 0 232 92L213 91A93 23 0 0 1 27 91Z" fill="#fbfaf8" stroke="#bdb8af" stroke-width="1"/></svg>`;
 }
+// 2.10.0: unidades entregadas contra el tope del acuerdo y, al ritmo de los últimos 7 días, cuándo se llegaría
+function mcAvance(r) {
+  const ult = r.evol[r.evol.length - 1][0], sem = r.evol.slice(-7);
+  return MC_P.map((x, i) => {
+    const P = [r.prods.C, r.prods.K][i], u = r.evol.reduce((a, d) => a + d[i + 1], 0), q = P.tope - u, ritmo = sem.reduce((a, d) => a + d[i + 1], 0) / sem.length, dias = ritmo > 0 ? Math.ceil(q / ritmo) : 0;
+    const fin = q <= 0 ? 'Se alcanzó el tope' : ritmo > 0 && dias < 400 ? `A este ritmo, se llega al tope cerca del <b>${fmtF(sumarDiasF(ult, dias))}</b>` : 'Sin entregas en los últimos 7 días';
+    return `<div class="mc-av"><div class="mc-av1"><h3>${x.n}</h3><strong>${pct1(u / P.tope * 100)}</strong></div><div class="mc-avb" role="img" aria-label="${x.n}: ${num(u)} de ${num(P.tope)}"><i style="width:${Math.min(100, u / P.tope * 100).toFixed(1)}%;background:${x.c}"></i></div>
+      <dl><div><dt>Entregados</dt><dd>${num(u)}</dd></div><div><dt>Tope</dt><dd>${num(P.tope)}</dd></div><div><dt>${q < 0 ? 'Excedidos' : 'Quedan'}</dt><dd>${num(Math.abs(q))}</dd></div><div><dt>Por día</dt><dd>${num(ritmo)}</dd></div></dl><p>${fin}</p></div>`;
+  }).join('');
+}
 async function vistaMastercard(el) {
   if (S.region !== 'AR') { el.innerHTML = '<div class="encabezado"><div><h1>Mastercard</h1></div></div><div class="panel"><div class="vacio"><span class="grande">El acuerdo es de Argentina</span>Para verlo, elegí Argentina arriba a la derecha.</div></div>'; return; }
   const E = S.mc || (S.mc = { mes: '', local: '', tipo: '', dia: null });
@@ -1755,7 +1765,8 @@ async function vistaMastercard(el) {
       <div class="seg seg-f" id="mc-tipo">${TIPOS_LOC.map(([k, t]) => `<button type="button" data-t="${k}">${t}</button>`).join('')}</div><button type="button" class="sh-limpiar" id="mc-lim">${ICO.x}Limpiar filtros</button></div>
     <section class="panel mc-pan"><div class="mc-hero"><div class="mc-cob"><div class="mc-marcas"><img class="mc-lu" src="logo-negro.png" alt="Lucciano's"><span aria-hidden="true">+</span><img class="mc-logo" src="mastercard.png" alt="Mastercard"></div><p class="mc-per" id="mc-per"></p><strong id="mc-tot"></strong><p class="mc-rep" id="mc-rep"></p></div><div class="mc-hel" id="mc-hel"></div></div>
       <dl id="mc-suma"></dl><div class="mc-barra" id="mc-barra" aria-hidden="true"><i></i><i></i></div></section>
-    <section class="panel cb-loc"><div class="cl-tit con"><div><h2>Día por día</h2><p id="mc-sub"></p></div><div class="mc-ley">${MC_P.map(x => `<span><i style="background:${x.c}"></i>${x.n}</span>`).join('')}</div></div><div class="mm-des"><div class="mc-lz" id="mc-lz"></div></div></section>
+    ${r.evol?.length && r.prods.C.tope ? `<section class="panel cb-loc" id="mc-evo"><div class="cl-tit con"><div><h2>Evolución del acuerdo</h2><p>Todos los locales, desde el ${fmtF(r.evol[0][0])} hasta el ${fmtF(r.evol[r.evol.length - 1][0])}.</p></div></div><div class="mc-evs">${mcAvance(r)}</div><div class="mc-gr"><div class="mm-des"><div class="mc-ev" id="mc-ev"></div></div><div class="g-tip" id="mc-evt" hidden></div></div></section>` : ''}
+    <section class="panel cb-loc"><div class="cl-tit con"><div><h2>Día por día</h2><p id="mc-sub"></p></div><div class="mc-ley">${MC_P.map(x => `<span><i style="background:${x.c}"></i>${x.n}</span>`).join('')}</div></div><div class="mc-gr"><div class="mm-des"><div class="mc-lz" id="mc-lz"></div></div><div class="g-tip" id="mc-tip" hidden></div></div></section>
     <section class="panel cb-loc"><div class="cl-tit con"><div><h2>Por local</h2><p id="mc-tp"></p></div></div><div id="mc-tabla"></div></section>
     ${esAdmin() ? '<section class="panel cb-loc" id="mc-rev"></section>' : ''}`}`;
   const bl = $('#mc-leer', el); if (bl) bl.onclick = async () => { bl.disabled = true; toast('Leyendo Shares. La pantalla se completa sola.'); try { await api('/api/mastercard/leer', { method: 'POST' }); } catch (e) { toast(e.message, true); } marcarViejas(); if (location.hash === '#/mastercard') redibujoSuave(() => router()); };
@@ -1771,13 +1782,31 @@ async function vistaMastercard(el) {
     $('#mc-lim', el).disabled = !(E.local || E.tipo || E.dia != null || E.mes);
     $$('#mc-tipo button', el).forEach(b => b.classList.toggle('on', b.dataset.t === E.tipo));
   };
+  // Un día: canjes, importes y cuánto representan sobre la venta (la misma cuenta que el porcentaje de arriba)
+  const delDia = (i) => { const o = { c: 0, k: 0, v: 0 }; for (const l of elegidos()) { o.c += l.c[i]; o.k += l.k[i]; o.v += l.v[i]; } o.ic = o.c * PR[0].valor; o.ik = o.k * PR[1].valor; o.mc = o.ic + o.ik; o.p = o.v + o.mc ? o.mc / (o.v + o.mc) * 100 : 0; return o; };
   const barras = () => {
-    if (!W) return; const H = 230, base = H - 26, ls = elegidos(), izq = 64, an = (W - izq) / N;
-    const D = r.dias.map((_, i) => MC_P.map((x, q) => ls.reduce((a, l) => a + l[x.k][i], 0) * PR[q].valor)), mx = Math.max(1, ...D.map(x => x[0] + x[1])), y = (v) => base - v / mx * (base - 16), q = Math.min(4, an * 0.12), b = Math.min(38, an - 2 * q);
-    lz.innerHTML = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="group" aria-label="Importe a cobrar a Mastercard por día">${[0, .5, 1].map(f => `<path class="g-grid" d="M${izq} ${y(mx * f).toFixed(1)}H${W}"/><text class="g-eje" x="${izq - 8}" y="${(y(mx * f) + 4).toFixed(1)}" text-anchor="end">${f && mx > 1 ? moneyCorto(mx * f) : f ? '' : '$ 0'}</text>`).join('')}
-      ${D.map(([c, k], i) => { const x = izq + an * i + (an - b) / 2, yc = y(c), yk = y(c + k); return `<g class="mc-dia ${E.dia == null || E.dia === i ? '' : 'no'}" data-i="${i}" tabindex="0" role="button" aria-pressed="${E.dia === i}" aria-label="${fd(i)}: ${money(c + k)}"><rect class="fdo" x="${(izq + an * i).toFixed(1)}" y="0" width="${an.toFixed(1)}" height="${H}"/>${c ? `<rect x="${x.toFixed(1)}" y="${yc.toFixed(1)}" width="${b.toFixed(1)}" height="${(base - yc).toFixed(1)}" fill="${MC_P[0].c}"/>` : ''}${k ? `<rect x="${x.toFixed(1)}" y="${yk.toFixed(1)}" width="${b.toFixed(1)}" height="${Math.max(1, yc - yk - (c ? 2 : 0)).toFixed(1)}" fill="${MC_P[1].c}"/>` : ''}<text class="g-eje" x="${(izq + an * (i + .5)).toFixed(1)}" y="${H - 7}" text-anchor="middle">${+r.dias[i].slice(8)}</text></g>`; }).join('')}</svg>`;
+    if (!W) return; const izq = 74, an = (W - izq) / N, chico = an < 32, H = 268, sup = chico ? 44 : 24, base = H - 44;
+    const D = r.dias.map((_, i) => delDia(i)), mx = Math.max(1, ...D.map(x => x.mc)), y = (v) => base - v / mx * (base - sup), q = Math.min(4, an * 0.12), b = Math.min(38, an - 2 * q);
+    lz.innerHTML = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="group" aria-label="Importe a cobrar a Mastercard por día">${[0, .5, 1].map(f => `<path class="g-grid" d="M${izq} ${y(mx * f).toFixed(1)}H${W}"/><text class="g-eje" x="${izq - 8}" y="${(y(mx * f) + 4).toFixed(1)}" text-anchor="end">${f && mx > 1 ? moneyCorto(mx * f) : f ? '' : '$ 0'}</text>`).join('')}<text class="g-eje mc-pv" x="${izq - 8}" y="${H - 6}" text-anchor="end">% s/ venta</text>
+      ${D.map((d, i) => { const m = izq + an * (i + .5), x = m - b / 2, yc = y(d.ic), yk = y(d.mc), n = d.c + d.k, ty = yk - 7; return `<g class="mc-dia ${E.dia == null || E.dia === i ? '' : 'no'}" data-i="${i}" tabindex="0" role="button" aria-pressed="${E.dia === i}" aria-label="${fd(i)}: ${num(n)} canjes, ${money(d.mc)}, ${pct1(d.p)} de la venta"><rect class="fdo" x="${(izq + an * i).toFixed(1)}" y="0" width="${an.toFixed(1)}" height="${H}"/>${d.c ? `<rect x="${x.toFixed(1)}" y="${yc.toFixed(1)}" width="${b.toFixed(1)}" height="${(base - yc).toFixed(1)}" fill="${MC_P[0].c}"/>` : ''}${d.k ? `<rect x="${x.toFixed(1)}" y="${yk.toFixed(1)}" width="${b.toFixed(1)}" height="${Math.max(1, yc - yk - (d.c ? 2 : 0)).toFixed(1)}" fill="${MC_P[1].c}"/>` : ''}${n ? `<text class="mc-n" ${chico ? `transform="translate(${(m + 4).toFixed(1)} ${ty.toFixed(1)}) rotate(-90)"` : `x="${m.toFixed(1)}" y="${ty.toFixed(1)}" text-anchor="middle"`}>${num(n)}</text>` : ''}<text class="g-eje" x="${m.toFixed(1)}" y="${H - 25}" text-anchor="middle">${+r.dias[i].slice(8)}</text>${d.mc ? `<text class="mc-p" x="${m.toFixed(1)}" y="${H - 6}" text-anchor="middle">${d.p < .5 ? '<1' : Math.round(d.p)}${chico ? '' : '%'}</text>` : ''}</g>`; }).join('')}</svg>`;
   };
-  const detalleDia = (i) => { if (i == null) { $('#mc-sub', el).textContent = 'Importe de los regalos por día. Tocá un día para ver solo ese día en toda la pantalla.'; return; }
+  // Recuadro que acompaña al mouse: queda dentro del gráfico y no mueve nada
+  const verTip = (t, caja, x, html) => { const des = $('.mm-des', caja), an = caja.clientWidth, px = x - des.scrollLeft; t.innerHTML = html; t.hidden = false; t.style.left = Math.max(0, px + 14 + t.offsetWidth > an ? px - t.offsetWidth - 14 : px + 14) + 'px'; };
+  const tip = $('#mc-tip', el), tipDia = (i) => { const d = delDia(i), w = (W - 74) / N; verTip(tip, tip.parentElement, 74 + w * (i + .5), `<b>${fd(i)}</b>${MC_P.map((x, q) => `<div class="mc-l"><i style="background:${x.c}"></i><span>${x.n}</span><em>${num(d[x.k])}</em><em>${money(q ? d.ik : d.ic)}</em></div>`).join('')}<div class="mc-l tot"><i></i><span>Total</span><em>${num(d.c + d.k)}</em><em>${money(d.mc)}</em></div><div class="tv">${pct1(d.p)} de la venta</div>`); };
+  // Evolución: porcentaje acumulado del tope
+  const ev = $('#mc-ev', el), evt = $('#mc-evt', el); let WE = 0;
+  const TP = [r.prods.C.tope, r.prods.K.tope], ac = []; if (ev) r.evol.reduce((a, d) => { const z = [a[0] + d[1], a[1] + d[2]]; ac.push(z); return z; }, [0, 0]);
+  const evolucion = () => {
+    if (!WE) return; const H = 236, izq = 46, der = 52, base = H - 26, n = ac.length, mx = Math.max(100, ...ac[n - 1].map((v, q) => v / TP[q] * 100)), X = (i) => n < 2 ? izq : izq + (WE - izq - der) * i / (n - 1), y = (p) => base - p / mx * (base - 14), cada = Math.max(1, Math.ceil(n / Math.max(2, Math.floor((WE - izq - der) / 52))));
+    const fin = ac[n - 1].map((v, q) => ({ q, p: v / TP[q] * 100 })), ys = fin.map(f => y(f.p) + 4); if (Math.abs(ys[0] - ys[1]) < 15) { const s = ys[0] <= ys[1] ? 0 : 1, c = (ys[0] + ys[1]) / 2; ys[s] = c - 7.5; ys[1 - s] = c + 7.5; }
+    ev.innerHTML = `<svg width="${WE}" height="${H}" viewBox="0 0 ${WE} ${H}" role="img" aria-label="Porcentaje del tope entregado, acumulado por día">${[0, 25, 50, 75, 100].map(p => `<path class="${p === 100 ? 'mc-top' : 'g-grid'}" d="M${izq} ${y(p).toFixed(1)}H${WE - der}"/><text class="g-eje" x="${izq - 8}" y="${(y(p) + 4).toFixed(1)}" text-anchor="end">${p}%</text>`).join('')}<text class="g-eje" x="${WE - der + 6}" y="${(y(100) + 4).toFixed(1)}">Tope</text>
+      ${r.evol.map((d, i) => (n - 1 - i) % cada ? '' : `<text class="g-eje" x="${X(i).toFixed(1)}" y="${H - 6}" text-anchor="middle">${fmtFC(d[0])}</text>`).join('')}<path class="mc-cz" d="" />
+      ${MC_P.map((x, q) => `<path d="${ac.map((z, i) => `${i ? 'L' : 'M'}${X(i).toFixed(1)} ${y(z[q] / TP[q] * 100).toFixed(1)}`).join('')}" fill="none" stroke="${x.c}" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/><circle cx="${X(n - 1).toFixed(1)}" cy="${y(fin[q].p).toFixed(1)}" r="4.5" fill="${x.c}"/><text class="mc-n" x="${WE - der + 8}" y="${ys[q].toFixed(1)}">${Math.round(fin[q].p)}%</text>`).join('')}</svg>`;
+    const de = (e) => { const b = ev.getBoundingClientRect(), i = Math.max(0, Math.min(n - 1, Math.round((e.clientX - b.left - izq) / (WE - izq - der) * (n - 1)))); $('.mc-cz', ev).setAttribute('d', `M${X(i).toFixed(1)} 10V${base}`); verTip(evt, evt.parentElement, X(i), `<b>${fmtF(r.evol[i][0])}</b>${MC_P.map((x, q) => `<div class="mc-l"><i style="background:${x.c}"></i><span>${x.n}</span><em>${num(ac[i][q])}</em><em>${pct1(ac[i][q] / TP[q] * 100)}</em></div>`).join('')}<div class="tv">Acumulado contra el tope</div>`); };
+    ev.onpointermove = de; ev.onpointerdown = de; ev.onpointerleave = () => { evt.hidden = true; $('.mc-cz', ev).setAttribute('d', ''); };
+  };
+  if (ev) alAncho(ev, (w) => { WE = w; evolucion(); });
+  const detalleDia = (i) => { if (i == null) { $('#mc-sub', el).textContent = 'Importe de los regalos por día; arriba de cada barra, la cantidad de canjes. Tocá un día para ver solo ese día en toda la pantalla.'; return; }
     const ls = elegidos(), c = ls.reduce((a, l) => a + l.c[i], 0), k = ls.reduce((a, l) => a + l.k[i], 0); $('#mc-sub', el).textContent = `${fd(i)}: ${num(c)} cuartos y ${num(k)} kilos, ${money(c * PR[0].valor + k * PR[1].valor)}.`; };
   const tabla = () => {
     const xs = elegidos().map(l => ({ n: l.local, ...cuenta([l]) })).sort((a, b) => b.mc - a.mc || b.v - a.v), T = cuenta(elegidos()), mV = Math.max(1, ...xs.map(x => x.v)), mM = Math.max(1, ...xs.map(x => x.mc)), con = xs.filter(x => x.mc > 0).length;
@@ -1804,8 +1833,9 @@ async function vistaMastercard(el) {
   const elegirDia = (g) => { E.dia = E.dia === +g.dataset.i ? null : +g.dataset.i; const i = g.dataset.i; todo(); $(`.mc-dia[data-i="${i}"]`, lz)?.focus({ preventScroll: true }); };
   lz.onclick = (e) => { const g = e.target.closest('.mc-dia'); if (g) elegirDia(g); };
   lz.onkeydown = (e) => { const g = e.target.closest('.mc-dia'); if (g && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); elegirDia(g); } };
-  lz.onpointerover = (e) => { const g = e.target.closest('.mc-dia'); if (g && e.pointerType === 'mouse') detalleDia(+g.dataset.i); };
-  lz.onpointerleave = () => detalleDia(E.dia);
+  lz.onpointerover = (e) => { const g = e.target.closest('.mc-dia'); if (g && e.pointerType === 'mouse') { detalleDia(+g.dataset.i); tipDia(+g.dataset.i); } };
+  lz.onpointerleave = () => { tip.hidden = true; detalleDia(E.dia); };
+  lz.parentElement.onscroll = () => { tip.hidden = true; };
   $('#mc-tipo', el).onclick = (e) => { const b = e.target.closest('[data-t]'); if (!b || b.dataset.t === E.tipo) return; E.tipo = b.dataset.t; if (E.local && E.tipo && r.locales.find(l => l.local === E.local)?.grupo !== E.tipo) { E.local = ''; $('#mc-local', el).value = ''; } todo(); };
   conectarCombo($('#mc-local', el), $('#mc-local-l', el), { valor: () => E.local, opciones: () => r.locales, todos: true, elegir: (v) => { E.local = v; if (v) E.tipo = ''; todo(); } });
   conectarCombo($('#mc-mes', el), $('#mc-mes-l', el), { valor: () => nomM(r.mes), opciones: () => [...r.meses].reverse().map(k => ({ local: nomM(k), grupo: '' })), elegir: (v) => { const k = r.meses.find(x => nomM(x) === v); E.mes = k === r.meses[r.meses.length - 1] ? '' : k; E.dia = null; router(); } });
@@ -2496,11 +2526,11 @@ async function vistaGuia(el) {
       <p><b>Inicio.</b> El mes en curso, el último día, el año y los últimos 12 meses, cada uno contra el año anterior. Abajo, cada local (con subtotales de propios y franquicias), el día a día del mes y el mes a mes del año.</p>
       <p><b>Comparar períodos.</b> Elegís cualquier rango (una semana, un mes, una temporada) y se compara contra las mismas fechas del año anterior. Se baja a Excel con el detalle por día y local.</p>
       <p><b>Mes a mes.</b> Venta, tickets y ticket promedio de los últimos 24 meses. <b>Evolución</b> separa los locales de siempre de los que fueron abriendo y muestra todos los locales, mes por mes. <b>Carrera</b> es el ranking de locales de cada mes.</p>
-      <p><b>Locales comparables.</b> Solo en Argentina: los locales que también vendían en las mismas fechas del año anterior. Compara tickets, venta en dólares, venta sin inflación y ticket promedio sin inflación, local por local y contra el total de locales, para un día, un mes o cualquier período.</p>
+      <p><b>Locales comparables.</b> Solo en Argentina: los locales que también vendían en las mismas fechas del año anterior. Compara tickets, venta en dólares, venta neta de inflación y ticket promedio neto de inflación, local por local y contra el total de locales, para un día, un mes o cualquier período.</p>
       <p><b>Productos y Análisis.</b> Salen de Shares (todas las regiones menos Estados Unidos): qué se vende, cuánto y dónde. Arriba se elige el período y si mirar propios, franquicias o todos.</p>
       <p><b>Personal.</b> Cuántas personas ficharon por día en cada local contra los tickets de ese día: tickets por persona y por hora trabajada, comparados con el promedio de los locales parecidos (a la calle o en un shopping). No muestra nombres.</p>
       <p><b>Medios de cobro.</b> Qué parte de la venta entró con cada medio, en los últimos 24 meses y en cada local. Cuanto más grande la bocha, más pesa ese medio.</p>
-      <p><b>Mastercard.</b> Los cuartos y kilos de regalo del acuerdo con Mastercard, por local y por día, con lo que corresponde cobrarle. En la caja salen a un centavo: por eso ese importe se muestra aparte y no se suma en las demás pantallas. Se actualiza cuatro veces por día, con las ventas hasta el día anterior.</p>
+      <p><b>Mastercard.</b> Los cuartos y kilos de regalo del acuerdo con Mastercard, por local y por día, con lo que corresponde cobrarle. En la caja salen a un centavo: por eso ese importe se muestra aparte y no se suma en las demás pantallas. Debajo de cada día figura cuánto representan los regalos sobre la venta. “Evolución del acuerdo” compara lo entregado con el tope de unidades: la fecha estimada usa el ritmo de los últimos 7 días. Se actualiza cuatro veces por día, con las ventas hasta el día anterior.</p>
       <p><b>Clima.</b> Cuánto cambia la venta en los días de lluvia o de calor, contra un día habitual de cada local. Usa el clima medido en la estación más cercana. El pronóstico de los próximos días se muestra aparte.</p>
       <p><b>Región.</b> Arriba a la derecha elegís la región (según las sociedades que tengas en el portal). Cada región en su moneda: nunca se mezclan.</p>
     </div><div class="panel panel-pad guia-txt">
@@ -2525,8 +2555,8 @@ const CMP_PRE = [['ayer', 'Último día'], ['7', '7 días'], ['mes', 'Este mes']
 const CMP_MED = {
   t: { n: 'Tickets', c: 'Tickets', f: (x) => num(x), cor: (x) => x >= 1e6 ? (x / 1e6).toLocaleString('es-AR', { maximumFractionDigits: 1 }) + ' M' : num(x) },
   u: { n: 'Venta en USD', c: 'Venta en USD', f: (x) => 'USD ' + num(x), cor: (x) => x >= 1e6 ? 'USD ' + (x / 1e6).toLocaleString('es-AR', { maximumFractionDigits: 1 }) + ' M' : 'USD ' + num(x) },
-  r: { n: 'Venta sin inflación', c: 'Venta sin inflación', f: (x) => dinero(x), cor: (x) => x >= 1e9 ? `$ ${num(x / 1e6)} M` : dinero(x) },
-  p: { n: 'Ticket promedio sin inflación', c: 'Ticket prom. sin inflación', f: (x) => money(x), cor: (x) => money(x) },
+  r: { n: 'Venta neta de inflación', c: 'Venta neta de inflación', f: (x) => dinero(x), cor: (x) => x >= 1e9 ? `$ ${num(x / 1e6)} M` : dinero(x) },
+  p: { n: 'Ticket promedio neto de inflación', c: 'Ticket prom. neto de inflación', f: (x) => money(x), cor: (x) => money(x) },
 };
 const listaMesesF = (a, b) => { const out = []; for (let k = a; k <= b; k = mesesAtras(k, -1)) out.push(k); return out; };
 function cmpPreset(p, u) { if (p !== '3m') return presetRango(p, u); return [mesesAtras(u.slice(0, 7), 2) + '-01', u]; }
@@ -2663,8 +2693,8 @@ async function vistaComparables(el) {
       <p><b>Local comparable.</b> Vendió al menos el 70% de los días de cada mes del período, este año y el anterior. Las aperturas y los que estuvieron cerrados quedan afuera de los dos lados. Un local que abrió justo en ese mes del año anterior entra, y su variación suele verse más baja por el efecto de la apertura.</p>
       <p><b>Año anterior.</b> <b>Misma fecha</b> compara el 28 contra el 28. <b>Mismo día de la semana</b> compara un lunes contra el lunes equivalente (364 días antes): conviene para un día o pocos días, y es lo que se usa en períodos de menos de una semana si no se elige otra cosa, salvo Navidad y Año Nuevo.</p>
       <p><b>Venta en USD.</b> La venta de cada día dividida por el dólar oficial del Banco Nación (billete, vendedor) de ese mismo día. Los fines de semana y feriados llevan la última cotización. Última cotización cargada: ${fmtF(R.dolar_hasta)}.</p>
-      <p><b>Venta sin inflación.</b> La venta del año anterior llevada a los precios de este año con el índice de precios al consumidor del INDEC (nivel general). Último mes publicado: ${esc(nomMes(R.ipc_publicado, true))}.${R.ipc_estimados.length ? ` ${R.ipc_estimados.map(k => nomMesMay(k)).join(' y ')}: estimado repitiendo la última variación mensual (${pct1(R.ipc_ritmo * 100)}), hasta que se publique.` : ''}</p>
-      <p><b>Ticket promedio sin inflación.</b> Si el ticket promedio sube 19% en pesos y los precios suben 33%, cada compra vale menos que antes: 1,19 dividido 1,33 da 0,89, es decir, 11% menos. Refleja los precios y también lo que lleva cada cliente.</p></section>`;
+      <p><b>Venta neta de inflación.</b> La venta del año anterior llevada a los precios de este año con el índice de precios al consumidor del INDEC (nivel general). Último mes publicado: ${esc(nomMes(R.ipc_publicado, true))}.${R.ipc_estimados.length ? ` ${R.ipc_estimados.map(k => nomMesMay(k)).join(' y ')}: estimado repitiendo la última variación mensual (${pct1(R.ipc_ritmo * 100)}), hasta que se publique.` : ''}</p>
+      <p><b>Ticket promedio neto de inflación.</b> Si el ticket promedio sube 19% en pesos y los precios suben 33%, cada compra vale menos que antes: 1,19 dividido 1,33 da 0,89, es decir, 11% menos. Refleja los precios y también lo que lleva cada cliente.</p></section>`;
   const cMes = conectarMes($('#cp-mes', el), { valor: mesElegido, meses, elegir: (k) => cambiar({ preset: '', desde: k + '-01', hasta: finM(k), todos: false }) });
   const cRg = conectarRango($('#cp-rg', el), { valor: () => [E.desde, E.hasta], min: D.min, max: u, elegir: (d, h) => cambiar({ preset: '', desde: d, hasta: h, todos: false }) });
   let C, T, xs, G0;
@@ -2765,7 +2795,7 @@ async function vistaComparables(el) {
   $('#b-csv', el).onclick = () => {
     const c = (n, g, z) => [n, g, z.t[0], z.t[1], csvNum(z.w.t * 100, 1), csvNum(z.v[0]), csvNum(z.v[1]), csvNum(z.u[0]), csvNum(z.u[1]), csvNum(z.w.u * 100, 1), csvNum(z.r[1]), csvNum(z.w.r * 100, 1), csvNum(z.p[0]), csvNum(z.p[1]), csvNum(z.w.p * 100, 1)];
     bajarCSV([[`Locales comparables, Argentina: ${fmtF(E.desde)} al ${fmtF(E.hasta)} contra ${fmtF(espejoC(E.desde, semana()))} al ${fmtF(espejoC(E.hasta, semana()))}`], [],
-      ['Local', 'Tipo', 'Tickets', 'Tickets año anterior', 'Tickets, variación %', 'Venta ($)', 'Venta año anterior ($)', 'Venta (USD)', 'Venta año anterior (USD)', 'Venta en USD, variación %', 'Venta año anterior a precios de este año ($)', 'Venta sin inflación, variación %', 'Ticket promedio ($)', 'Ticket promedio año anterior a precios de este año ($)', 'Ticket promedio sin inflación, variación %'],
+      ['Local', 'Tipo', 'Tickets', 'Tickets año anterior', 'Tickets, variación %', 'Venta ($)', 'Venta año anterior ($)', 'Venta (USD)', 'Venta año anterior (USD)', 'Venta en USD, variación %', 'Venta año anterior a precios de este año ($)', 'Venta neta de inflación, variación %', 'Ticket promedio ($)', 'Ticket promedio año anterior a precios de este año ($)', 'Ticket promedio neta de inflación, variación %'],
       ...[...xs].sort((a, b) => a.n.localeCompare(b.n, 'es')).map(x => c(x.n, x.g, x.z)), ...(xs.length ? [c('Total comparables', '', T)] : []), c('Total de todos los locales', '', G0)], `locales-comparables-${E.desde}-al-${E.hasta}.csv`);
   };
   pintar();
