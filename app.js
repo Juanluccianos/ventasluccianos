@@ -25,13 +25,10 @@ try { if (localStorage.getItem('herr_portal') === '0') document.head.insertAdjac
 // ---------------------------------------------------------------------------
 //  Estado y utilidades
 // ---------------------------------------------------------------------------
-const API = (() => {
-  try {
-    const q = new URLSearchParams(location.search).get('api');
-    if (q) localStorage.setItem('ventas_api', q);
-    return (localStorage.getItem('ventas_api') || window.VENTAS_API).replace(/\/$/, '');
-  } catch { return String(window.VENTAS_API).replace(/\/$/, ''); }
-})();
+// La dirección del servidor es fija: no se puede cambiar desde un link ni queda guardada en el navegador.
+// Se borra la que pudo haber quedado de versiones anteriores.
+try { localStorage.removeItem('ventas_api'); } catch (e) { /* sin storage */ }
+const API = String(window.VENTAS_API).replace(/\/$/, '');
 const PORTAL = 'https://herramientas.luccianos.com.ar';
 const ACCESO_API = 'https://acceso-api.lucciano-viaticos.workers.dev';
 const ACCESO_APP = 'ventas';

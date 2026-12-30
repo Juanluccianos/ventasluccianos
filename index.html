@@ -2,6 +2,9 @@
 <html lang="es-AR">
 <head>
   <meta charset="utf-8">
+  <!-- Con quién puede hablar esta página: sus propios archivos, nuestros servidores y las librerías. A cualquier otro lado, el navegador lo frena -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://cdnjs.cloudflare.com https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: blob: https://fonts.gstatic.com; img-src 'self' data: blob: https://*.lucciano-viaticos.workers.dev; media-src 'self' data: blob: https://*.lucciano-viaticos.workers.dev; connect-src 'self' data: blob: https://*.lucciano-viaticos.workers.dev https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://fastly.jsdelivr.net; worker-src 'self' blob:; frame-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Ventas · Lucciano's</title>
   <meta name="description" content="Lucciano's — ventas diarias por local de USA y Europa contra el año anterior">
@@ -26,7 +29,7 @@
     // URL del Worker (cambiala si al publicarlo te quedó otra)
     window.VENTAS_API = 'https://ventas-api.lucciano-viaticos.workers.dev';
   </script>
-  <script src="app.js?v=2.9.0" defer></script>
+  <script src="app.js?v=2.9.1" defer></script>
 </head>
 <body>
   <div id="app" aria-live="polite"></div>
