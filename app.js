@@ -2551,7 +2551,7 @@ async function vistaGuia(el) {
 //  La API manda la venta por local y por día de dos años, el dólar de cada día y el IPC de cada mes. La cuenta se hace acá:
 //  cambiar de fecha, de mes, de medida o de tipo de local es instantáneo.
 // ---------------------------------------------------------------------------
-const URL_CMP = '/api/comparables?region=AR', urlCmpAnio = (a) => `${URL_CMP}&anio=${a}`;
+const URL_CMP = '/api/comparables?region=AR', urlCmpAnio = (a) => `${URL_CMP}&v=2&anio=${a}`;   // v: se sube si se corrige algo de los años cerrados, así cada equipo descarta lo guardado
 // 2.11.0: toda la historia. La pantalla abre con los dos últimos años y los anteriores (desde 2017) llegan por detrás, de a uno, y quedan guardados en el equipo
 let CMP_ANIOS = []; const CMP_HIST = new Map();   // años que hay antes de los dos últimos · año -> lo que mandó la API
 async function cmpAnio(a) { const x = CMP_HIST.get(a); if (x && Date.now() - x.at < 3600e3) return x.d; const d = await api(urlCmpAnio(a), { aparte: true }); CMP_HIST.set(a, { at: Date.now(), d }); return d; }
