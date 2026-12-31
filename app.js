@@ -730,7 +730,7 @@ async function precargarTodo() {
       await Promise.all([uno(), uno()]);
     };
     await cola(orden.map(x => ['/api/tablero?region=' + x, 2]));
-    if (esAdmin()) await cola([['/api/salud', 2], ['/api/shares/estado', 2]]);
+    if (esAdmin()) await cola([['/api/salud', 2], ['/api/shares/estado', 2], ['/api/shares/control', 2]]);
     for (const x of orden) await cola(rutasDe(x).filter(r => r[1] === 10));   // primero lo que se abre siempre, en todas las regiones
     for (const x of orden) await cola(rutasDe(x));
     // La cuenta del clima de cada período queda hecha en los ratos libres: al tocarlo ya está
@@ -1888,7 +1888,7 @@ const nombreLindo = (s) => String(s || '').toLowerCase().replace(/(^|[\s\-/(])([
 
 // ---- Configuración: actualización desde Shares ----
 async function saludShares() {
-  const s = await api('/api/shares/estado');
+  const [s, ct] = await Promise.all([api('/api/shares/estado'), api('/api/shares/control').catch(() => null)]);
   const u = s.ultima || {};
   const pend = (s.pendientes || []).reduce((a, x) => a + x.n - (x.fallidas || 0), 0);
   const NOM_T = { cajas: 'cajas', z: 'informes Z', cf: 'caja fuerte', ing: 'ingresos', gas: 'gastos' };
@@ -1904,6 +1904,9 @@ async function saludShares() {
     ...(s.errores || []).length ? s.errores.map(e => ({ ok: false, txtNo: e.tipo === 'ing' ? 'Falta' : 'Revisar',
       t: cfgEsc(`${NOM_P[e.pais] || e.pais}: ${e.tipo === 'ing' ? 'el detalle de los ingresos de caja' : NOM_T[e.tipo] || e.tipo} de ${num(e.locales)} ${e.locales === 1 ? 'local' : 'locales'}${e.grupo ? ' (' + String(e.grupo).toLowerCase() + ')' : ''}`),
       det: cfgEsc(e.tipo === 'ing' ? `Shares no lo entrega para estos locales. El total de ingresos sí está, porque viene en el cierre de caja. No afecta las ventas. ${num(e.n)} consultas del ${fmtF(e.desde)} al ${fmtF(e.hasta)}.` : `${num(e.n)} ${e.n === 1 ? 'consulta' : 'consultas'} del ${fmtF(e.desde)} al ${fmtF(e.hasta)}. Shares contestó: ${e.error}`) })) : [{ ok: true, t: 'Sin errores de Shares', det: '' }],
+    ...(ct && (ct.meses || ct.pendientes.meses) ? [(() => { const q = ct.pendientes.meses + ct.pendientes.dias, d = ct.diferencias;   // 2.13.1: cada local y cada mes, contra el total que informa Shares
+      return { ok: !q && !d.length, txtNo: q ? 'En curso' : 'Revisar', t: q ? `Control del historial contra Shares: ${num(ct.iguales)} de ${num(ct.meses + ct.pendientes.meses)} meses coinciden` : d.length ? `Control del historial contra Shares: ${d.length === 1 ? 'un mes no coincide' : `${num(d.length)} meses no coinciden`}` : 'El historial coincide con Shares, local por local y mes por mes',
+        det: `Cada mes de cada local se compara con el total de Shares${ct.desde ? `, desde ${cfgEsc(nomMes(ct.desde, true))}` : ''}.${q ? ` Falta revisar ${num(ct.pendientes.meses)} meses y pedir ${num(ct.pendientes.dias)} días.` : ''}${!q && d.length ? ` ${cfgEsc(d.slice(0, 8).map(x => `${x.local}, ${nomMes(x.mes, true)}`).join('; '))}${d.length > 8 ? '…' : ''}.` : ''}` }; })()] : []),
     { ok: pend === 0, txtNo: 'En curso', t: pend ? `Historial guardado · faltan ${num(pend)} consultas` : 'Historial guardado completo', det: (pend ? 'Se completa solo, sobre todo de noche. ' : '') + tablaPaises },
   ] };
 }
