@@ -1697,3 +1697,5 @@ button.cp-f { cursor: pointer; } button.cp-f:hover { background: var(--surface-2
   .pe-lista .cp-f:not(.cua) { grid-template-columns: 116px 38px minmax(0, 1fr) 62px; } .pe-lista .cp-f:not(.cua) .r:not(.a) { display: block; } .pe-lista .cp-f.cab .r:not(.a) { font-size: 0; }
 }
 @media (min-width: 861px) and (max-width: 1100px) { header.top .buscar { min-width: 120px; } }
+.cons-av { display: flex; justify-content: space-between; gap: 12px; align-items: center; } .cons-av a { font-weight: 600; white-space: nowrap; }
+.cons-tb td, .cons-tb th { white-space: nowrap; vertical-align: middle; } .cons-tb .cons-b { text-align: right; } .cons-tb .cons-b .btn + .btn { margin-left: 8px; }

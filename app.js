@@ -958,7 +958,7 @@ async function vistaInicio(el) {
   const pm = t.meses.map(m => ({ etq: MESES_C[+m.mes.slice(5) - 1], largo: nomMes(m.mes, true) + (m.parcial ? ' (en curso)' : ''), a: m.actual, b: m.anterior, parcial: m.parcial }));
   const fuente = { ayer: t.ayer, mes: t.mes, anio: t.anio }[vista];
   const titulos = { ayer: `${diaCorto(u)} ${fechaLarga(u)}`, mes: `${nomMesL}, del 1 al ${diaN}`, anio: `${u.slice(0, 4)}, hasta el ${fechaLarga(u)}` };
-  el.innerHTML = `<div class="encabezado"><div><h1>${saludo}${primerNombre ? ', ' + esc(primerNombre) : ''}</h1>
+  el.innerHTML = `${avisoConsultas()}<div class="encabezado"><div><h1>${saludo}${primerNombre ? ', ' + esc(primerNombre) : ''}</h1>
       <p>Ventas de ${esc(reg().nombre)}${reg().con_iva ? convertida() ? ' (con IVA, en USD con la cotización de cada día)' : ' (con IVA)' : ''} · último día cargado: <b>${esc(diaCorto(u))} ${esc(fechaLarga(u))}</b> · siempre contra las mismas fechas del año anterior</p></div></div>
     <div class="in-top">${hero}${lado}</div>
     ${destacado}
@@ -1370,10 +1370,33 @@ function exportarMeses(r, locs) {
 // ---------------------------------------------------------------------------
 //  CONFIGURACIÓN → Salud (solo admin)
 // ---------------------------------------------------------------------------
+// 2.13.0: ventas guardadas que Shares (o el robot) dejó de mandar o mandó por menos de la mitad. La base las conserva; acá se decide qué hacer.
+const consultasGuardadas = () => { try { return JSON.parse(GUARDADO.get('/api/salud')?.txt || '{}').consultas || []; } catch { return []; } };
+const avisoConsultas = () => { const n = esAdmin() ? consultasGuardadas().length : 0; return n ? `<div class="mc-aviso cons-av" role="status"><span>${n === 1 ? 'Hay una venta guardada para confirmar.' : `Hay ${num(n)} ventas guardadas para confirmar.`}</span><a href="#/config">Revisar</a></div>` : ''; };
+const importeEn = (v, m) => v == null ? 'No figura' : `${SIMBOLO[m] || m || ''} ${Math.round(v).toLocaleString('es-AR')}`;
+function pintarConsultas(xs) {
+  const c = $('#consultas'); if (!c) return; c.hidden = !xs.length; if (!xs.length) { c.innerHTML = ''; return; }
+  const cuando = (f) => f.length === 7 ? nomMes(f, true) : fmtF(f), pais = (id) => S.regiones.find(r => r.id === id)?.nombre || id;
+  c.innerHTML = `<div class="panel-pad"><div class="cl-tit con"><div><h2>Ventas para confirmar</h2><p>El sistema de origen dejó de informar estas ventas o las informa por menos de la mitad. La aplicación conserva el importe guardado hasta que se decida.</p></div>${xs.length > 1 && !S.ro ? '<button class="btn" id="cons-todas">Conservar todas</button>' : ''}</div>
+    <div class="cfg-tw"><table class="cfg-tb cons-tb"><thead><tr><th>Local</th><th>País</th><th>Fecha</th><th class="n">Guardado</th><th class="n">Informado ahora</th>${S.ro ? '' : '<th></th>'}</tr></thead><tbody>${xs.map((x, i) => `<tr><td><b>${esc(x.local)}</b></td><td>${esc(pais(x.region))}</td><td>${esc(cuando(x.fecha))}</td><td class="n">${esc(importeEn(x.antes, x.moneda))}</td><td class="n">${esc(importeEn(x.ahora, x.moneda))}</td>${S.ro ? '' : `<td class="cons-b"><button class="btn btn-chico" data-c="${i}">Conservar</button><button class="btn btn-chico" data-a="${i}">${x.motivo === 'baja' ? 'Usar el nuevo' : 'Quitar'}</button></td>`}</tr>`).join('')}</tbody></table></div></div>`;
+  const mandar = (claves, accion, ahora) => {   // se ve al instante; si el servidor no lo acepta, vuelve a aparecer
+    pintarConsultas(xs.filter(x => !claves.includes(x.clave)));
+    api('/api/consultas', { method: 'POST', body: { claves, accion, ahora } }).then(() => { toast(accion === 'conservar' ? 'Se conserva lo guardado' : 'Cambio aplicado'); }, e => { toast(e.message, true); }).finally(() => { GUARDADO.delete('/api/salud'); api('/api/salud').then(s => pintarConsultas(s.consultas || []), () => null); });
+  };
+  c.onclick = async (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.id === 'cons-todas') return mandar(xs.map(x => x.clave), 'conservar');
+    if (b.dataset.c) return mandar([xs[+b.dataset.c].clave], 'conservar');
+    if (b.dataset.a) { const x = xs[+b.dataset.a], txt = `${x.local}, ${cuando(x.fecha)}.\n` + (x.motivo === 'baja' ? `La venta pasa de ${importeEn(x.antes, x.moneda)} a ${importeEn(x.ahora, x.moneda)}.` : `Se quita la venta guardada de ${importeEn(x.antes, x.moneda)}.`);
+      if (await confirmar(txt, { boton: x.motivo === 'baja' ? 'Usar el nuevo' : 'Quitar la venta', peligro: true })) mandar([x.clave], 'aplicar', x.ahora); }
+  };
+}
 async function vistaConfig(el) {
   el.innerHTML = `<div class="encabezado"><div><h1>Configuración</h1><p>Estado de la carga de ventas de cada región.</p></div></div>
+    <div class="panel" id="consultas" style="margin-bottom:16px" hidden></div>
     <div class="panel"><div class="tabs"><button class="activo">Salud</button></div><div class="panel-pad" id="salud"><div class="vacio"><span class="cargando"></span></div></div></div>`;
   const [s, sh] = await Promise.all([api('/api/salud'), saludShares().catch(e => ({ titulo: 'Shares', filas: [{ ok: false, txtNo: 'Error', t: 'No se pudo leer el estado', det: cfgEsc(e.message) }] }))]);
+  pintarConsultas(s.consultas || []);
   const hoyF = hoy();
   const dias = (a, b) => Math.round((new Date(b + 'T12:00:00Z') - new Date(a + 'T12:00:00Z')) / 864e5);
   const bloques = [sh, ...s.regiones.filter(r => r.region === 'USA' || r.region === 'EUR').map(r => ({
@@ -1390,6 +1413,7 @@ async function vistaConfig(el) {
   // Todo bien: un solo renglón. Si algo falla, aparece solo lo que hay que mirar. El detalle completo queda guardado abajo.
   const mal = bloques.map(b => ({ ...b, filas: b.filas.filter(f => f && !f.ok) })).filter(b => b.filas.length), us = s.regiones.map(r => r.ultimo_dia).filter(Boolean).sort(), ult = us[us.length - 1];
   const atras = s.regiones.filter(r => r.ultimo_dia && !['USA', 'EUR'].includes(r.region) && dias(r.ultimo_dia, ult) > 2).map(r => ({ ok: false, txtNo: 'Atrasado', t: `${r.nombre}: ventas hasta el ${fmtF(r.ultimo_dia)}`, det: 'Las demás regiones tienen ventas más nuevas.' }));
+  if (s.candado === false) mal.unshift({ titulo: 'Protección de los datos', filas: [{ ok: false, txtNo: 'Revisar', t: 'La protección de la base contra borrados no está activa', det: 'La regla sigue vigente en la aplicación. Falta activarla también en la base.' }] });
   if (atras.length) mal.unshift({ titulo: 'Regiones', filas: atras });
   const res = mal.length ? saludHtml(mal) : saludHtml([{ titulo: 'Estado', filas: [{ ok: true, t: 'Todo funciona bien', det: `Ventas de ${num(us.length)} ${us.length === 1 ? 'región cargadas' : 'regiones cargadas'} hasta el ${fmtF(ult)}.${sh.ultima ? ` Última lectura de Shares: ${cfgEsc(fmtFH(sh.ultima))}` : ''}` }] }]);
   $('#salud').innerHTML = `${res}<div class="acciones cfg-pie-b">${S.ro ? '' : `<button class="btn" id="b-sh-act">${ICO.refresh}Actualizar desde Shares</button>`}<button class="btn" id="b-sal-det" aria-expanded="false">Ver detalle</button></div><div id="sal-det" hidden>${saludHtml(bloques)}</div>`;
